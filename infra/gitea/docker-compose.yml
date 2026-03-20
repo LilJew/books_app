@@ -1,0 +1,45 @@
+# Gitea за Caddy: TLS на прокси, Gitea внутри сети только по HTTP.
+# Запуск: cd infra/gitea && docker compose up -d
+# Веб: значение GITEA_ROOT_URL (по умолчанию https://localhost:8443/)
+
+services:
+  gitea:
+    image: gitea/gitea:1.22
+    container_name: gitea
+    restart: unless-stopped
+    environment:
+      - USER_UID=1000
+      - USER_GID=1000
+      - TZ=UTC
+      - GITEA__database__DB_TYPE=sqlite3
+      - GITEA__server__DOMAIN=${GITEA_DOMAIN:-localhost}
+      - GITEA__server__ROOT_URL=${GITEA_ROOT_URL:-https://localhost:8443/}
+      - GITEA__server__HTTP_PORT=3000
+    volumes:
+      - gitea-data:/data
+    expose:
+      - "3000"
+    networks:
+      - gitea-net
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: gitea-caddy
+    restart: unless-stopped
+    ports:
+      - "${GITEA_HTTPS_PORT:-8443}:443"
+      - "${GITEA_HTTP_PORT:-8080}:80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    networks:
+      - gitea-net
+    depends_on:
+      - gitea
+
+networks:
+  gitea-net:
+
+volumes:
+  gitea-data:
+  caddy-data:
