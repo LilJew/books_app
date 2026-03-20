@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Аудиокниги</string>
+    <string name="library">Библиотека</string>
+    <string name="play">Воспроизвести</string>
+    <string name="pause">Пауза</string>
+    <string name="speed">Скорость</string>
+    <string name="rewind">Назад 15 с</string>
+    <string name="forward">Вперёд 15 с</string>
+    <string name="no_books">Нет аудиокниг. Добавьте файлы в папку Music или Audiobooks.</string>
+    <string name="permission_required">Нужен доступ к аудиофайлам</string>
+</resources>

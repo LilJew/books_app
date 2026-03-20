@@ -1,0 +1,17 @@
+{
+  "name": "audiobooks-catalog",
+  "version": "1.0.0",
+  "description": "Веб-каталог аудиокниг",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "seed": "node seed.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^9.2.2",
+    "express": "^4.18.2",
+    "multer": "^1.4.5-lts.1",
+    "pg": "^8.11.3"
+  }
+}

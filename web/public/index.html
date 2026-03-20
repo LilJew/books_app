@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Каталог аудиокниг</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <header class="header">
+      <h1 class="logo"><span class="logo-icon" aria-hidden="true">📚</span>Каталог аудиокниг</h1>
+      <nav class="nav">
+        <a href="#" class="nav-link active" data-page="list">Книги</a>
+        <a href="#" class="nav-link" data-page="add">Добавить</a>
+        <a href="#" class="nav-link" data-page="batch">Пакетная загрузка</a>
+        <a href="#" class="nav-link" data-page="duplicates">Дубликаты</a>
+      </nav>
+    </header>
+    <main class="main">
+      <section id="page-list" class="page active">
+        <div class="toolbar">
+          <input type="search" id="search-input" class="search-input" placeholder="Поиск по названию или автору" aria-label="Поиск по названию или автору">
+          <p class="count" id="books-count">Загрузка…</p>
+        </div>
+        <ul class="book-list" id="book-list"></ul>
+        <div class="empty search-empty" id="search-empty" style="display: none;">
+          <p>Ничего не найдено</p>
+        </div>
+        <div class="empty" id="empty-state">
+          <div class="empty-icon" aria-hidden="true">📖</div>
+          <p>В каталоге пока нет книг.</p>
+          <a href="#" class="btn primary" data-page="add">Добавить первую</a>
+        </div>
+      </section>
+      <section id="page-duplicates" class="page">
+        <div class="duplicates-toolbar">
+          <h2 class="duplicates-title">Проверка дубликатов</h2>
+          <p class="duplicates-hint">Дубликаты — книги с одинаковыми названием и автором (чтец не учитывается, в том числе с пустым чтецом). Оставляется запись с наибольшим числом аудиофайлов.</p>
+        </div>
+        <div id="duplicates-content" class="duplicates-content">
+          <p class="duplicates-loading">Загрузка…</p>
+        </div>
+        <div class="duplicates-actions">
+          <button type="button" class="btn primary" id="btn-deduplicate" disabled>Удалить дубликаты</button>
+          <a href="#" class="btn secondary" data-page="list">К списку</a>
+        </div>
+      </section>
+      <section id="page-add" class="page">
+        <form class="form" id="form-book">
+          <h2>Новая книга</h2>
+          <label>
+            <span>Название *</span>
+            <input type="text" name="title" required placeholder="Название книги">
+          </label>
+          <label>
+            <span>Автор *</span>
+            <input type="text" name="author" required placeholder="Автор">
+          </label>
+          <label>
+            <span>Чтец</span>
+            <input type="text" name="narrator" placeholder="Чтец (исполнитель)">
+          </label>
+          <label>
+            <span>Цикл</span>
+            <input type="text" name="cycle_name" placeholder="Например: Трилогия">
+          </label>
+          <label>
+            <span>Порядок в цикле</span>
+            <input type="number" name="cycle_order" min="0" placeholder="Например: 1">
+          </label>
+          <label>
+            <span>Описание</span>
+            <textarea name="description" rows="4" placeholder="Краткое описание"></textarea>
+          </label>
+          <label>
+            <span>Обложка</span>
+            <input type="url" name="cover_url" placeholder="URL картинки (https://…)">
+            <span class="file-hint">или загрузите файл с ПК:</span>
+            <input type="file" name="cover_file" accept="image/*,.jpg,.jpeg,.png,.gif,.webp" class="file-input">
+          </label>
+          <label>
+            <span>Длительность (секунды)</span>
+            <input type="number" name="duration_seconds" min="0" placeholder="3600">
+          </label>
+          <label>
+            <span>Аудиофайл</span>
+            <input type="file" name="audio_file" accept="audio/*,.mp3,.m4a,.m4b,.ogg,.wav,.aac,.flac" class="file-input">
+            <span class="file-hint">MP3, M4A, M4B, OGG и др. (до 500 МБ)</span>
+          </label>
+          <div class="form-actions">
+            <button type="submit" class="btn primary">Сохранить</button>
+            <a href="#" class="btn secondary" data-page="list">Отмена</a>
+          </div>
+        </form>
+      </section>
+      <section id="page-batch" class="page">
+        <div class="batch-upload form">
+          <h2>Пакетная загрузка для одной книги</h2>
+          <p class="batch-hint">Создаётся одна книга. К ней по очереди добавляются выбранные MP3-файлы (части/главы). Сначала введите название и автора, затем выберите файлы — они загрузятся последовательно.</p>
+          <label>
+            <span>Название книги *</span>
+            <input type="text" id="batch-title" required placeholder="Название книги">
+          </label>
+          <label>
+            <span>Автор *</span>
+            <input type="text" id="batch-author" value="Неизвестный" placeholder="Автор">
+          </label>
+          <label>
+            <span>Чтец</span>
+            <input type="text" id="batch-narrator" placeholder="Чтец (исполнитель)">
+          </label>
+          <label>
+            <span>Описание книги</span>
+            <textarea id="batch-description" placeholder="Краткое описание или аннотация" rows="4"></textarea>
+          </label>
+          <label>
+            <span>Обложка</span>
+            <input type="url" id="batch-cover-url" placeholder="URL картинки (https://…)">
+            <span class="file-hint">или загрузите файл с ПК:</span>
+            <input type="file" id="batch-cover-file" accept="image/*,.jpg,.jpeg,.png,.gif,.webp" class="file-input">
+          </label>
+          <label>
+            <span>MP3-файлы (части одной книги)</span>
+            <input type="file" id="batch-files" accept=".mp3,audio/mpeg" multiple class="file-input">
+          </label>
+          <label>
+            <span>Текстовые файлы (опционально)</span>
+            <input type="file" id="batch-text-files" accept=".txt,.md,.html,.htm,.fb2,.epub,.pdf,.rtf,text/*,application/pdf,application/epub+zip" multiple class="file-input">
+            <span class="file-hint">TXT/FB2/EPUB/PDF и др. (до 50 МБ каждый)</span>
+          </label>
+          <div class="batch-actions">
+            <button type="button" class="btn primary" id="btn-batch-start">Создать книгу и загрузить файлы по очереди</button>
+            <a href="#" class="btn secondary" data-page="list">Отмена</a>
+          </div>
+          <div class="batch-progress" id="batch-progress" style="display: none;">
+            <p class="batch-progress-text" id="batch-progress-text">Загружено 0 из 0</p>
+            <div class="batch-progress-bar"><div class="batch-progress-fill" id="batch-progress-fill"></div></div>
+            <ul class="batch-errors" id="batch-errors"></ul>
+          </div>
+        </div>
+      </section>
+      <section id="page-card" class="page">
+        <div class="book-detail" id="book-detail">
+          <a href="#" class="back-link" data-page="list" aria-label="Назад к списку">← К списку</a>
+          <div class="book-detail-cover" id="book-detail-cover"></div>
+          <h2 class="book-detail-title" id="book-detail-title"></h2>
+          <p class="book-detail-author" id="book-detail-author"></p>
+          <p class="book-detail-narrator" id="book-detail-narrator"></p>
+          <p class="book-detail-meta" id="book-detail-meta"></p>
+          <div class="audio-player" id="audio-player" style="display: none;">
+            <div class="audio-player-main">
+              <button type="button" class="player-btn" id="player-prev" aria-label="Предыдущая глава">⏮</button>
+              <button type="button" class="player-btn primary" id="player-play" aria-label="Воспроизвести/Пауза">▶</button>
+              <button type="button" class="player-btn" id="player-next" aria-label="Следующая глава">⏭</button>
+              <div class="audio-player-info">
+                <div class="audio-player-title" id="player-chapter-title">Нет выбранной главы</div>
+                <div class="audio-player-time">
+                  <span id="player-current">0:00</span>
+                  <span class="audio-player-separator">·</span>
+                  <span id="player-duration">0:00</span>
+                </div>
+                <input type="range" id="player-progress" min="0" max="100" value="0" aria-label="Позиция воспроизведения">
+              </div>
+            </div>
+            <ul class="audio-player-tracks" id="player-tracks"></ul>
+          </div>
+          <div class="book-detail-file" id="book-texts-block" style="display: none;">
+            <p class="book-detail-files-label">Текстовые версии</p>
+            <div id="book-texts-list" class="book-texts-list"></div>
+            <details class="book-text-reader" id="book-text-reader" style="display:none;">
+              <summary>Просмотр текста</summary>
+              <pre id="book-text-reader-content"></pre>
+            </details>
+          </div>
+          <div class="book-detail-description" id="book-detail-description"></div>
+          <div class="book-detail-actions">
+            <button type="button" class="btn primary" id="btn-card-edit">Изменить</button>
+            <a href="#" class="btn secondary" data-page="list">Закрыть</a>
+          </div>
+        </div>
+      </section>
+      <section id="page-edit" class="page">
+        <form class="form" id="form-edit">
+          <input type="hidden" name="id">
+          <h2>Редактировать книгу</h2>
+          <label>
+            <span>Название *</span>
+            <input type="text" name="title" required>
+          </label>
+          <label>
+            <span>Автор *</span>
+            <input type="text" name="author" required>
+          </label>
+          <label>
+            <span>Чтец</span>
+            <input type="text" name="narrator" placeholder="Чтец (исполнитель)">
+          </label>
+          <label>
+            <span>Цикл</span>
+            <input type="text" name="cycle_name" placeholder="Например: Трилогия">
+          </label>
+          <label>
+            <span>Порядок в цикле</span>
+            <input type="number" name="cycle_order" min="0" placeholder="Например: 1">
+          </label>
+          <label>
+            <span>Описание</span>
+            <textarea name="description" rows="4"></textarea>
+          </label>
+          <label>
+            <span>Обложка</span>
+            <span class="current-file" id="edit-current-cover"></span>
+            <input type="url" name="cover_url" placeholder="URL картинки">
+            <span class="file-hint">или загрузите файл с ПК:</span>
+            <input type="file" name="cover_file" accept="image/*,.jpg,.jpeg,.png,.gif,.webp" class="file-input">
+            <button type="button" class="btn secondary small" id="btn-remove-cover" style="display: none;">Удалить загруженную обложку</button>
+          </label>
+          <label>
+            <span>Длительность (секунды)</span>
+            <input type="number" name="duration_seconds" min="0">
+          </label>
+          <label class="edit-file-label">
+            <span>Аудиофайлы</span>
+            <span class="current-file" id="edit-current-file"></span>
+            <input type="file" name="audio_file" accept="audio/*,.mp3,.m4a,.m4b,.ogg,.wav,.aac,.flac" multiple class="file-input">
+            <span class="file-hint">Можно выбрать несколько файлов — будут добавлены по очереди</span>
+            <button type="button" class="btn secondary small" id="btn-remove-file" style="display: none;">Удалить файл</button>
+          </label>
+          <label class="edit-file-label">
+            <span>Текстовые файлы</span>
+            <span class="current-file" id="edit-current-texts"></span>
+            <input type="file" name="text_files" accept=".txt,.md,.html,.htm,.fb2,.epub,.pdf,.rtf,text/*,application/pdf,application/epub+zip" multiple class="file-input">
+            <span class="file-hint">Можно выбрать несколько файлов — каждый будет добавлен как отдельная версия</span>
+          </label>
+          <div class="batch-progress" id="edit-progress" style="display: none;">
+            <p class="batch-progress-text" id="edit-progress-text">Файлов: 0 из 0</p>
+            <div class="batch-progress-bar"><div class="batch-progress-fill" id="edit-progress-fill"></div></div>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn primary">Сохранить</button>
+            <button type="button" class="btn danger" id="btn-delete">Удалить</button>
+            <a href="#" class="btn secondary" data-page="list">Закрыть</a>
+          </div>
+        </form>
+      </section>
+    </main>
+    <footer class="footer">
+      <p>Каталог аудиокниг · данные хранятся локально</p>
+    </footer>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

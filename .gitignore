@@ -1,0 +1,33 @@
+# Gradle / Android
+.gradle/
+**/build/
+local.properties
+
+# Signing & release artifacts (do not commit)
+keystore.properties
+*.keystore
+releases/
+build_signed_release_*.txt
+web.zip
+*.iml
+.cxx/
+.externalNativeBuild/
+
+# IDE
+.idea/
+*.ipr
+*.iws
+
+# Local temp / tooling
+.tmp/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Web (root-level; web/.gitignore also applies under web/)
+web/node_modules/
+web/catalog.db
+web/uploads/
+web/.env
+web/*.log

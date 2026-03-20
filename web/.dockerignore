@@ -1,0 +1,12 @@
+node_modules
+uploads
+*.db
+.git
+.gitignore
+.env
+.env.*
+*.log
+Dockerfile
+.dockerignore
+docker-compose*.yml
+README*

@@ -1,0 +1,5 @@
+node_modules/
+catalog.db
+uploads/
+.env
+*.log
