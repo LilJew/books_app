@@ -99,7 +99,6 @@ object DownloadsRepository {
             val outFile = getLocalChapterFile(context, bookId, ch.id)
             outFile.parentFile?.mkdirs()
             var downloaded = 0L
-            var contentLength = 0L
             try {
                 val conn = URL(url).openConnection() as HttpURLConnection
                 conn.requestMethod = "GET"
@@ -111,7 +110,7 @@ object DownloadsRepository {
                     conn.disconnect()
                     throw Exception("HTTP ${conn.responseCode}")
                 }
-                contentLength = conn.contentLengthLong.coerceAtLeast(0L)
+                val contentLength = conn.contentLengthLong.coerceAtLeast(0L)
 
                 // Pre-check free space (best-effort, only when server provides Content-Length).
                 val availableBytes = getAvailableBytes(context)

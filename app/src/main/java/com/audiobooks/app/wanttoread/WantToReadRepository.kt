@@ -31,7 +31,7 @@ object WantToReadRepository {
                 WantToReadEntry(
                     bookId = obj.getLong("id"),
                     title = obj.optString("title", ""),
-                    coverUrl = obj.optString("coverUrl", null).takeIf { !it.isNullOrBlank() },
+                    coverUrl = obj.optString("coverUrl").takeIf { it.isNotBlank() },
                 )
             }
         } catch (_: Exception) {
