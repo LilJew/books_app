@@ -40,6 +40,12 @@ object RecentRepository {
         saveList(requirePrefs(), emptyList())
     }
 
+    fun removeRecent(entry: RecentEntry) {
+        val p = requirePrefs()
+        val list = loadList(p).filterNot { it.type == entry.type && it.id == entry.id }
+        saveList(p, list)
+    }
+
     private fun loadList(p: SharedPreferences): List<RecentEntry> {
         val json = p.getString(KEY_LIST, null) ?: return emptyList()
         return try {

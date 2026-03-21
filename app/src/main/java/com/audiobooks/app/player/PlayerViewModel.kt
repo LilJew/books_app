@@ -206,6 +206,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         loadRecent()
     }
 
+    fun removeRecentEntry(entry: RecentEntry) {
+        RecentRepository.init(getApplication())
+        RecentRepository.removeRecent(entry)
+        loadRecent()
+    }
+
     fun togglePlayPause() {
         playbackService?.togglePlayPause()
     }
