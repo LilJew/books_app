@@ -153,6 +153,7 @@ fun BookDetailScreen(
     val downloadProgress by viewModel.downloadProgress.collectAsState()
     val inWantToRead by viewModel.inWantToRead.collectAsState()
     val continueOnBook by viewModel.continueOnBook.collectAsState()
+    val booksInSameCycle by viewModel.booksInSameCycle.collectAsState()
     val baseUrl = viewModel.getCatalogBaseUrl()
     val openUrl = baseUrl.takeIf { it.isNotBlank() }
     val context = LocalContext.current
@@ -277,8 +278,83 @@ fun BookDetailScreen(
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            if (!b.cycleName.isNullOrBlank()) {
+                                Text(
+                                    text = buildString {
+                                        append("Цикл: ")
+                                        append(b.cycleName)
+                                        b.cycleOrder?.let { append(" · № ").append(it) }
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                             b.durationSeconds?.let { sec ->
                                 DurationChip(text = formatDuration(sec * 1000))
+                            }
+                        }
+                    }
+
+                    if (booksInSameCycle.size > 1) {
+                        Text(
+                            text = "Книги цикла",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            booksInSameCycle.forEach { sibling ->
+                                val isCurrent = sibling.id == b.id
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(
+                                            if (isCurrent) Modifier
+                                            else Modifier.clickable {
+                                                context.startActivity(
+                                                    Intent(context, BookDetailActivity::class.java)
+                                                        .putExtra(BookDetailActivity.EXTRA_BOOK_ID, sibling.id),
+                                                )
+                                            },
+                                        ),
+                                    color = if (isCurrent) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = sibling.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            Text(
+                                                text = sibling.author,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        sibling.cycleOrder?.let { n ->
+                                            Text(
+                                                text = "№$n",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

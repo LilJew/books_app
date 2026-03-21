@@ -123,6 +123,13 @@ async function initPgSchema() {
         updated_at TIMESTAMPTZ DEFAULT NOW()
       )
     `);
+    // Миграция для уже существующих БД без полей цикла
+    await client.query(
+      `ALTER TABLE books ADD COLUMN IF NOT EXISTS cycle_name TEXT`,
+    ).catch(() => {});
+    await client.query(
+      `ALTER TABLE books ADD COLUMN IF NOT EXISTS cycle_order INTEGER`,
+    ).catch(() => {});
     await client.query(`
       CREATE TABLE IF NOT EXISTS book_files (
         id SERIAL PRIMARY KEY,

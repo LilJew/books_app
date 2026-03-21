@@ -114,6 +114,14 @@
             <input type="text" id="batch-narrator" placeholder="Чтец (исполнитель)">
           </label>
           <label>
+            <span>Цикл</span>
+            <input type="text" id="batch-cycle-name" placeholder="Например: Трилогия">
+          </label>
+          <label>
+            <span>Порядок в цикле</span>
+            <input type="number" id="batch-cycle-order" min="0" placeholder="Например: 1">
+          </label>
+          <label>
             <span>Описание книги</span>
             <textarea id="batch-description" placeholder="Краткое описание или аннотация" rows="4"></textarea>
           </label>
@@ -150,6 +158,7 @@
           <h2 class="book-detail-title" id="book-detail-title"></h2>
           <p class="book-detail-author" id="book-detail-author"></p>
           <p class="book-detail-narrator" id="book-detail-narrator"></p>
+          <p class="book-detail-cycle" id="book-detail-cycle" hidden></p>
           <p class="book-detail-meta" id="book-detail-meta"></p>
           <div class="audio-player" id="audio-player" style="display: none;">
             <div class="audio-player-main">
@@ -167,6 +176,10 @@
               </div>
             </div>
             <ul class="audio-player-tracks" id="player-tracks"></ul>
+          </div>
+          <div class="book-detail-cycle-block" id="book-detail-cycle-siblings" hidden>
+            <p class="book-detail-files-label">Книги цикла</p>
+            <ul class="cycle-siblings-list" id="cycle-siblings-list"></ul>
           </div>
           <div class="book-detail-file" id="book-texts-block" style="display: none;">
             <p class="book-detail-files-label">Текстовые версии</p>

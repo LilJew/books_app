@@ -143,10 +143,87 @@ async function loadBooks() {
   }
 }
 
+/** Строка «Цикл» и список книг того же цикла (GET /api/books/cycles). */
+async function setupBookDetailCycle(book) {
+  const cycleEl = $('#book-detail-cycle');
+  const siblingsBlock = $('#book-detail-cycle-siblings');
+  const siblingsList = $('#cycle-siblings-list');
+  const cycleName = String(book.cycle_name ?? book.cycleName ?? '').trim();
+  if (!cycleName) {
+    if (cycleEl) {
+      cycleEl.textContent = 'Цикл не указан — задайте название и порядок в «Изменить».';
+      cycleEl.classList.add('book-detail-cycle--empty');
+      cycleEl.hidden = false;
+    }
+    if (siblingsBlock) siblingsBlock.hidden = true;
+    if (siblingsList) siblingsList.innerHTML = '';
+    return;
+  }
+  let line = `Цикл: ${cycleName}`;
+  const ord = book.cycle_order ?? book.cycleOrder;
+  if (ord != null && ord !== '') {
+    line += ` · № ${ord}`;
+  }
+  if (cycleEl) {
+    cycleEl.textContent = line;
+    cycleEl.classList.remove('book-detail-cycle--empty');
+    cycleEl.hidden = false;
+  }
+  if (!siblingsBlock || !siblingsList) return;
+  try {
+    const res = await fetch(`${API}/cycles`);
+    if (!res.ok) throw new Error('cycles');
+    const data = await res.json();
+    const cycles = data.cycles || [];
+    const group = cycles.find(c => (c.cycle_name || '').trim() === cycleName)
+      || cycles.find(c => (c.cycle_name || '').trim().toLowerCase() === cycleName.toLowerCase());
+    const books = group?.books || [];
+    if (books.length === 0) {
+      siblingsBlock.hidden = true;
+      siblingsList.innerHTML = '';
+      return;
+    }
+    if (books.length === 1) {
+      siblingsList.innerHTML = '';
+      const b = books[0];
+      const li = document.createElement('li');
+      li.className = 'cycle-sibling cycle-sibling-current';
+      const orderPart =
+        b.cycle_order != null && b.cycle_order !== '' ? ` · №${b.cycle_order}` : '';
+      li.innerHTML = `<span class="cycle-sibling-inner"><strong>${escapeHtml(b.title)}</strong><span class="cycle-sibling-meta">${escapeHtml(orderPart)}</span></span>`;
+      siblingsList.appendChild(li);
+      siblingsBlock.hidden = false;
+      return;
+    }
+    siblingsList.innerHTML = '';
+    for (const b of books) {
+      const li = document.createElement('li');
+      li.className = `cycle-sibling${b.id === book.id ? ' cycle-sibling-current' : ''}`;
+      const orderPart =
+        b.cycle_order != null && b.cycle_order !== '' ? ` · №${b.cycle_order}` : '';
+      if (b.id === book.id) {
+        li.innerHTML = `<span class="cycle-sibling-inner"><strong>${escapeHtml(b.title)}</strong><span class="cycle-sibling-meta">${escapeHtml(orderPart)}</span></span>`;
+      } else {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cycle-sibling-btn';
+        btn.innerHTML = `<span class="cycle-sibling-inner"><span>${escapeHtml(b.title)}</span><span class="cycle-sibling-meta">${escapeHtml(orderPart)}</span></span>`;
+        btn.addEventListener('click', () => openBookCard(b.id));
+        li.appendChild(btn);
+      }
+      siblingsList.appendChild(li);
+    }
+    siblingsBlock.hidden = false;
+  } catch (_) {
+    siblingsBlock.hidden = true;
+    siblingsList.innerHTML = '';
+  }
+}
+
 function openBookCard(id) {
   fetch(`${API}/${id}`)
     .then(r => r.ok ? r.json() : Promise.reject(new Error('Not found')))
-    .then(book => {
+    .then(async (book) => {
       $('#book-detail-title').textContent = book.title;
       $('#book-detail-author').textContent = book.author;
       const narratorEl = $('#book-detail-narrator');
@@ -241,6 +318,11 @@ function openBookCard(id) {
           empty.innerHTML = `<div class="book-text-item-title">Нет текстовых версий</div>`;
           bookTextsListEl.appendChild(empty);
         }
+      }
+      try {
+        await setupBookDetailCycle(book);
+      } catch (e) {
+        console.error('setupBookDetailCycle', e);
       }
       showPage('card');
     })
@@ -652,6 +734,8 @@ const batchFiles = $('#batch-files');
 const batchTitle = $('#batch-title');
 const batchAuthor = $('#batch-author');
 const batchNarrator = $('#batch-narrator');
+const batchCycleName = $('#batch-cycle-name');
+const batchCycleOrder = $('#batch-cycle-order');
 const batchDescription = $('#batch-description');
 const batchCoverUrl = $('#batch-cover-url');
 const batchCoverFile = $('#batch-cover-file');
@@ -684,6 +768,13 @@ $('#btn-batch-start')?.addEventListener('click', async () => {
   const coverUrl = (batchCoverUrl?.value || '').trim() || null;
   const narrator = (batchNarrator?.value || '').trim() || null;
   const description = (batchDescription?.value || '').trim() || null;
+  const cycle_name = (batchCycleName?.value || '').trim() || null;
+  const cycleOrderRaw = (batchCycleOrder?.value || '').trim();
+  let cycle_order = null;
+  if (cycleOrderRaw !== '') {
+    const n = parseInt(cycleOrderRaw, 10);
+    cycle_order = Number.isFinite(n) ? n : null;
+  }
 
   btnBatchStart.disabled = true;
   batchProgress.style.display = 'block';
@@ -703,6 +794,8 @@ $('#btn-batch-start')?.addEventListener('click', async () => {
         description,
         cover_url: coverUrl,
         duration_seconds: null,
+        cycle_name,
+        cycle_order,
       }),
     });
     if (!createRes.ok) {
@@ -757,6 +850,8 @@ $('#btn-batch-start')?.addEventListener('click', async () => {
     batchProgress.style.display = 'none';
     batchTitle.value = '';
     if (batchNarrator) batchNarrator.value = '';
+    if (batchCycleName) batchCycleName.value = '';
+    if (batchCycleOrder) batchCycleOrder.value = '';
     if (batchDescription) batchDescription.value = '';
     if (batchCoverUrl) batchCoverUrl.value = '';
     if (batchCoverFile) batchCoverFile.value = '';

@@ -63,6 +63,10 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
     private val _inWantToRead = MutableStateFlow(false)
     val inWantToRead = _inWantToRead.asStateFlow()
 
+    /** Другие книги того же цикла (по данным GET /api/books/cycles), отсортированы по cycle_order. */
+    private val _booksInSameCycle = MutableStateFlow<List<CatalogBook>>(emptyList())
+    val booksInSameCycle = _booksInSameCycle.asStateFlow()
+
     /** «Продолжить с X» для этой книги, если её уже слушали (каталог). */
     private val _continueOnBook = MutableStateFlow<Pair<ContinueEntry, Long>?>(null)
     val continueOnBook = _continueOnBook.asStateFlow()
@@ -147,18 +151,40 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             _loading.value = true
             _error.value = null
+            _booksInSameCycle.value = emptyList()
             try {
                 val (b, ch) = CatalogRepository.fetchBookDetails(baseUrl.trim().removeSuffix("/"), bookId)
                 _book.value = b
                 _chapters.value = ch
                 refreshInWantToRead(bookId)
                 loadContinueForBook(bookId)
+                loadBooksInSameCycle(baseUrl.trim().removeSuffix("/"), b)
             } catch (e: Exception) {
                 _book.value = null
                 _chapters.value = emptyList()
+                _booksInSameCycle.value = emptyList()
                 _error.value = e.message ?: "Ошибка загрузки"
             } finally {
                 _loading.value = false
+            }
+        }
+    }
+
+    private fun loadBooksInSameCycle(baseUrl: String, book: CatalogBook) {
+        val cycle = book.cycleName?.trim().orEmpty()
+        if (cycle.isEmpty() || baseUrl.isBlank()) {
+            _booksInSameCycle.value = emptyList()
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val cycles = CatalogRepository.fetchCycles(baseUrl)
+                val group = cycles.firstOrNull { it.name == cycle }
+                    ?: cycles.firstOrNull { it.name.equals(cycle, ignoreCase = true) }
+                _booksInSameCycle.value =
+                    group?.books?.sortedBy { it.cycleOrder ?: Int.MAX_VALUE } ?: emptyList()
+            } catch (_: Exception) {
+                _booksInSameCycle.value = emptyList()
             }
         }
     }

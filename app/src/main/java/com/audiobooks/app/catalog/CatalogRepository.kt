@@ -10,6 +10,40 @@ import java.util.Locale
 
 object CatalogRepository {
 
+    suspend fun fetchCycles(baseUrl: String): List<CatalogCycle> = withContext(Dispatchers.IO) {
+        val normalized = baseUrl.trim().removeSuffix("/")
+        val url = URL("$normalized/api/books/cycles")
+        val conn = url.openConnection() as HttpURLConnection
+        conn.requestMethod = "GET"
+        conn.connectTimeout = 10_000
+        conn.readTimeout = 10_000
+        conn.setRequestProperty("Accept", "application/json")
+        try {
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) {
+                throw Exception("HTTP ${conn.responseCode}")
+            }
+            val json = conn.inputStream.use { it.bufferedReader().readText() }
+            val root = JSONObject(json)
+            val arr = root.optJSONArray("cycles") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val group = arr.getJSONObject(i)
+                    val name = group.optString("cycle_name", "").trim()
+                    if (name.isEmpty()) continue
+                    val booksArr = group.optJSONArray("books") ?: JSONArray()
+                    val books = buildList {
+                        for (j in 0 until booksArr.length()) {
+                            add(parseCycleBookJson(booksArr.getJSONObject(j), normalized))
+                        }
+                    }
+                    if (books.isNotEmpty()) add(CatalogCycle(name = name, books = books))
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     suspend fun fetchCatalog(baseUrl: String): List<CatalogBook> = withContext(Dispatchers.IO) {
         val normalized = baseUrl.trim().removeSuffix("/")
         val url = URL("$normalized/api/books")
@@ -116,6 +150,16 @@ object CatalogRepository {
         val rawDescription = obj.optString("description", "")
         val rawCover = obj.optString("cover_url", "")
         val rawNarrator = obj.optString("narrator", "")
+        val rawCycle = obj.optString("cycle_name", "")
+        val cycleOrder = if (!obj.has("cycle_order") || obj.isNull("cycle_order")) {
+            null
+        } else {
+            try {
+                obj.getInt("cycle_order")
+            } catch (_: Exception) {
+                null
+            }
+        }
         return CatalogBook(
             id = obj.optLong("id", 0L),
             title = obj.optString("title", ""),
@@ -129,6 +173,43 @@ object CatalogRepository {
             hasAudio = obj.optInt("audio_files_count", obj.optJSONArray("audio_files")?.length() ?: 0) > 0,
             // В org.json optString() превращает JSON null в строку "null", поэтому ориентируемся только на count.
             hasText = obj.optInt("text_files_count", 0) > 0,
+            cycleName = rawCycle.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) },
+            cycleOrder = cycleOrder,
+        )
+    }
+
+    /** Книга из ответа GET /api/books/cycles (поля hasAudio / hasText). */
+    private fun parseCycleBookJson(obj: JSONObject, normalizedBase: String): CatalogBook {
+        val id = obj.optLong("id", 0L)
+        val rawDescription = obj.optString("description", "")
+        val rawCover = obj.optString("cover_url", "")
+        val rawNarrator = obj.optString("narrator", "")
+        val rawCycle = obj.optString("cycle_name", "")
+        val cycleOrder = if (!obj.has("cycle_order") || obj.isNull("cycle_order")) {
+            null
+        } else {
+            try {
+                obj.getInt("cycle_order")
+            } catch (_: Exception) {
+                null
+            }
+        }
+        var coverUrl = rawCover.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+        if (obj.optString("cover_filename", "").trim().isNotEmpty() && id > 0) {
+            coverUrl = "$normalizedBase/api/books/$id/cover"
+        }
+        return CatalogBook(
+            id = id,
+            title = obj.optString("title", ""),
+            author = obj.optString("author", ""),
+            narrator = rawNarrator.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) },
+            description = rawDescription.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) },
+            coverUrl = coverUrl,
+            durationSeconds = obj.optLong("duration_seconds", 0L).takeIf { it > 0 },
+            hasAudio = obj.optBoolean("hasAudio", false),
+            hasText = obj.optBoolean("hasText", false),
+            cycleName = rawCycle.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) },
+            cycleOrder = cycleOrder,
         )
     }
 }

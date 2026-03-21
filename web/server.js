@@ -216,29 +216,7 @@ app.post('/api/books/deduplicate', async (req, res) => {
   }
 });
 
-// GET /api/books/:id — одна книга (с массивом audio_files)
-app.get('/api/books/:id', async (req, res) => {
-  try {
-    const book = await db.get('SELECT id, title, author, narrator, description, cover_url, cover_filename, duration_seconds, cycle_name, cycle_order, created_at, updated_at FROM books WHERE id = ?', [Number(req.params.id)]);
-    if (!book) return res.status(404).json({ error: 'Not found' });
-    const audioFiles = await db.all('SELECT id, filename, original_name, sort_order FROM book_files WHERE book_id = ? ORDER BY sort_order, id', [book.id]);
-    const textFiles = await db.all('SELECT id, filename, original_name, mime, created_at FROM book_text_files WHERE book_id = ? ORDER BY id DESC', [book.id]);
-    const legacyTextRow = await db.get('SELECT filename, original_name FROM book_texts WHERE book_id = ?', [book.id]);
-    const mergedTextFiles = textFiles.length
-      ? textFiles
-      : (legacyTextRow ? [{ id: null, filename: legacyTextRow.filename, original_name: legacyTextRow.original_name, mime: null, created_at: null }] : []);
-    res.json({
-      ...book,
-      audio_files: audioFiles,
-      audio_filename: audioFiles[0]?.filename || null,
-      text_files: mergedTextFiles,
-      text_files_count: mergedTextFiles.length,
-    });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
+// ВАЖНО: статические сегменты (/cycles, /duplicates) — ДО маршрута /:id, иначе Express примет "cycles" за id.
 // GET /api/books/cycles — сгруппированные циклы (series) с порядком книг
 app.get('/api/books/cycles', async (req, res) => {
   try {
@@ -293,6 +271,29 @@ app.get('/api/books/cycles', async (req, res) => {
       .map(name => ({ cycle_name: name, books: byCycle[name] }));
 
     res.json({ cycles });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// GET /api/books/:id — одна книга (с массивом audio_files)
+app.get('/api/books/:id', async (req, res) => {
+  try {
+    const book = await db.get('SELECT id, title, author, narrator, description, cover_url, cover_filename, duration_seconds, cycle_name, cycle_order, created_at, updated_at FROM books WHERE id = ?', [Number(req.params.id)]);
+    if (!book) return res.status(404).json({ error: 'Not found' });
+    const audioFiles = await db.all('SELECT id, filename, original_name, sort_order FROM book_files WHERE book_id = ? ORDER BY sort_order, id', [book.id]);
+    const textFiles = await db.all('SELECT id, filename, original_name, mime, created_at FROM book_text_files WHERE book_id = ? ORDER BY id DESC', [book.id]);
+    const legacyTextRow = await db.get('SELECT filename, original_name FROM book_texts WHERE book_id = ?', [book.id]);
+    const mergedTextFiles = textFiles.length
+      ? textFiles
+      : (legacyTextRow ? [{ id: null, filename: legacyTextRow.filename, original_name: legacyTextRow.original_name, mime: null, created_at: null }] : []);
+    res.json({
+      ...book,
+      audio_files: audioFiles,
+      audio_filename: audioFiles[0]?.filename || null,
+      text_files: mergedTextFiles,
+      text_files_count: mergedTextFiles.length,
+    });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

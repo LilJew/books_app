@@ -13,4 +13,8 @@ data class CatalogBook(
     val durationSeconds: Long?,
     val hasAudio: Boolean,
     val hasText: Boolean,
+    /** Название цикла/серии (сервер: cycle_name). */
+    val cycleName: String? = null,
+    /** Порядок книги в цикле (сервер: cycle_order). */
+    val cycleOrder: Int? = null,
 )

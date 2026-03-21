@@ -10,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import com.audiobooks.app.BuildConfig
 import com.audiobooks.app.catalog.CatalogBook
 import com.audiobooks.app.catalog.CatalogChapter
+import com.audiobooks.app.catalog.CatalogCycle
 import com.audiobooks.app.catalog.CatalogRepository
 import com.audiobooks.app.continueplaying.ContinueEntry
 import com.audiobooks.app.continueplaying.ContinueRepository
@@ -60,6 +61,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _catalogBooks = MutableStateFlow<List<CatalogBook>>(emptyList())
     val catalogBooks = _catalogBooks.asStateFlow()
+
+    private val _catalogCycles = MutableStateFlow<List<CatalogCycle>>(emptyList())
+    val catalogCycles = _catalogCycles.asStateFlow()
 
     private val _catalogLoading = MutableStateFlow(false)
     val catalogLoading = _catalogLoading.asStateFlow()
@@ -377,6 +381,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val url = _catalogUrl.value
         if (url.isBlank()) {
             _catalogBooks.value = emptyList()
+            _catalogCycles.value = emptyList()
             _catalogError.value = null
             _currentCatalogChapters.value = emptyList()
             return
@@ -386,8 +391,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             _catalogError.value = null
             try {
                 _catalogBooks.value = CatalogRepository.fetchCatalog(url)
+                _catalogCycles.value = try {
+                    CatalogRepository.fetchCycles(url)
+                } catch (_: Exception) {
+                    emptyList()
+                }
             } catch (e: Exception) {
                 _catalogBooks.value = emptyList()
+                _catalogCycles.value = emptyList()
                 _currentCatalogChapters.value = emptyList()
                 val baseMsg = e.message ?: "Ошибка загрузки"
                 _catalogError.value = if (url.contains("127.0.0.1") || url.contains("localhost")) {

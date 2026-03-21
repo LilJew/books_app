@@ -114,6 +114,7 @@ import com.audiobooks.app.BookDetailActivity
 import com.audiobooks.app.BuildConfig
 import com.audiobooks.app.R
 import com.audiobooks.app.catalog.CatalogBook
+import com.audiobooks.app.catalog.CatalogCycle
 import com.audiobooks.app.library.AudiobookTrack
 import com.audiobooks.app.search.SearchHistoryRepository
 import com.audiobooks.app.recent.RecentEntry
@@ -123,6 +124,8 @@ import com.audiobooks.app.player.PlayerViewModel
 private val CardShape = RoundedCornerShape(16.dp)
 
 private enum class Tab { OnDevice, Catalog }
+
+private enum class CatalogView { All, Cycles }
 
 private fun expandSearchAliases(rawQuery: String): Set<String> {
     val q = rawQuery.trim().lowercase()
@@ -162,11 +165,13 @@ fun AudiobooksScreen(viewModel: PlayerViewModel) {
     val playbackState by viewModel.playbackState.observeAsState(PlaybackState())
     val catalogUrl by viewModel.catalogUrl.collectAsState()
     val catalogBooks by viewModel.catalogBooks.collectAsState()
+    val catalogCycles by viewModel.catalogCycles.collectAsState()
     val catalogLoading by viewModel.catalogLoading.collectAsState()
     val catalogError by viewModel.catalogError.collectAsState()
     val recentList by viewModel.recentList.collectAsState()
     var searchQuery by remember { mutableStateOf("") }
     var catalogSearchQuery by remember { mutableStateOf("") }
+    var catalogView by remember { mutableStateOf(CatalogView.All) }
     var selectedTab by remember { mutableStateOf(Tab.OnDevice) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
@@ -221,6 +226,24 @@ fun AudiobooksScreen(viewModel: PlayerViewModel) {
             val title = book.title.lowercase()
             val author = book.author.lowercase()
             qs.any { q -> title.contains(q) || author.contains(q) }
+        }
+    }
+    val filteredCatalogCycles = remember(catalogCycles, catalogSearchQuery) {
+        val qs = expandSearchAliases(catalogSearchQuery)
+        if (qs.isEmpty()) catalogCycles
+        else catalogCycles.mapNotNull { cycle ->
+            val nameLower = cycle.name.lowercase()
+            val nameMatch = qs.any { q -> nameLower.contains(q) }
+            val books = cycle.books.filter { book ->
+                val title = book.title.lowercase()
+                val author = book.author.lowercase()
+                qs.any { q -> title.contains(q) || author.contains(q) }
+            }
+            when {
+                nameMatch -> cycle
+                books.isNotEmpty() -> CatalogCycle(name = cycle.name, books = books)
+                else -> null
+            }
         }
     }
 
@@ -790,6 +813,27 @@ fun AudiobooksScreen(viewModel: PlayerViewModel) {
                         }
                     }
                 }
+                if (!catalogLoading && catalogError == null &&
+                    (catalogBooks.isNotEmpty() || catalogCycles.isNotEmpty())
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = catalogView == CatalogView.All,
+                            onClick = { catalogView = CatalogView.All },
+                            label = { Text("Все книги") },
+                        )
+                        FilterChip(
+                            selected = catalogView == CatalogView.Cycles,
+                            onClick = { catalogView = CatalogView.Cycles },
+                            label = { Text("Циклы") },
+                        )
+                    }
+                }
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
@@ -820,6 +864,46 @@ fun AudiobooksScreen(viewModel: PlayerViewModel) {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         style = MaterialTheme.typography.labelSmall,
                                     )
+                                }
+                            }
+                        }
+                        catalogView == CatalogView.Cycles -> when {
+                            filteredCatalogCycles.isEmpty() -> item {
+                                Box(
+                                    Modifier.fillMaxWidth().padding(32.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        if (catalogCycles.isEmpty()) {
+                                            "Нет циклов. В веб-каталоге: «Изменить книгу» → поля «Цикл» и «Порядок в цикле»."
+                                        } else {
+                                            "Ничего не найдено"
+                                        },
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            else -> {
+                                for (cycle in filteredCatalogCycles) {
+                                    item(key = "cycle_hdr_${cycle.name}") {
+                                        Text(
+                                            text = cycle.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                                        )
+                                    }
+                                    items(cycle.books, key = { it.id }) { book ->
+                                        CatalogBookItem(
+                                            book = book,
+                                            onClick = {
+                                                context.startActivity(
+                                                    Intent(context, BookDetailActivity::class.java)
+                                                        .putExtra(BookDetailActivity.EXTRA_BOOK_ID, book.id),
+                                                )
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1365,6 +1449,18 @@ private fun CatalogBookItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (!book.cycleName.isNullOrBlank()) {
+                    Text(
+                        text = buildString {
+                            append(book.cycleName)
+                            book.cycleOrder?.let { append(" · № ").append(it) }
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 book.durationSeconds?.let { sec ->
                     Text(
                         text = formatDuration(sec * 1000),
