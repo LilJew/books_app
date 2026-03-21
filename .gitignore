@@ -2,6 +2,7 @@
 .gradle/
 **/build/
 local.properties
+git.md
 
 # Signing & release artifacts (do not commit)
 keystore.properties
