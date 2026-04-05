@@ -110,7 +110,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import android.content.Intent
+import androidx.activity.ComponentActivity
 import com.audiobooks.app.BookDetailActivity
+import com.audiobooks.app.MainActivity
 import com.audiobooks.app.BuildConfig
 import com.audiobooks.app.R
 import com.audiobooks.app.catalog.CatalogBook
@@ -159,7 +161,10 @@ private fun expandSearchAliases(rawQuery: String): Set<String> {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterialApi::class)
 @Composable
-fun AudiobooksScreen(viewModel: PlayerViewModel) {
+fun AudiobooksScreen(
+    viewModel: PlayerViewModel,
+    intentNavigationKey: Int = 0,
+) {
     LaunchedEffect(Unit) { viewModel.loadLibrary() }
     val tracks by viewModel.tracks.collectAsState()
     val playbackState by viewModel.playbackState.observeAsState(PlaybackState())
@@ -199,6 +204,17 @@ fun AudiobooksScreen(viewModel: PlayerViewModel) {
     var onDeviceDropdownForceClosed by remember { mutableStateOf(false) }
     var catalogDropdownForceClosed by remember { mutableStateOf(false) }
 
+    val activityForIntent = LocalContext.current as? ComponentActivity
+    LaunchedEffect(intentNavigationKey) {
+        val act = activityForIntent ?: return@LaunchedEffect
+        val q = act.intent?.getStringExtra(MainActivity.EXTRA_CATALOG_SEARCH) ?: return@LaunchedEffect
+        if (q.isBlank()) return@LaunchedEffect
+        catalogSearchQuery = q
+        selectedTab = Tab.Catalog
+        catalogView = CatalogView.All
+        act.intent.removeExtra(MainActivity.EXTRA_CATALOG_SEARCH)
+    }
+
     LaunchedEffect(playbackState.errorMessage) {
         playbackState.errorMessage?.let { msg ->
             val canRetry = playbackState.currentTrack != null
@@ -225,7 +241,10 @@ fun AudiobooksScreen(viewModel: PlayerViewModel) {
         else catalogBooks.filter { book ->
             val title = book.title.lowercase()
             val author = book.author.lowercase()
-            qs.any { q -> title.contains(q) || author.contains(q) }
+            val narrator = book.narrator?.trim()?.lowercase().orEmpty()
+            qs.any { q ->
+                title.contains(q) || author.contains(q) || narrator.contains(q)
+            }
         }
     }
     val filteredCatalogCycles = remember(catalogCycles, catalogSearchQuery) {
@@ -237,7 +256,8 @@ fun AudiobooksScreen(viewModel: PlayerViewModel) {
             val books = cycle.books.filter { book ->
                 val title = book.title.lowercase()
                 val author = book.author.lowercase()
-                qs.any { q -> title.contains(q) || author.contains(q) }
+                val narrator = book.narrator?.trim()?.lowercase().orEmpty()
+                qs.any { q -> title.contains(q) || author.contains(q) || narrator.contains(q) }
             }
             when {
                 nameMatch -> cycle
@@ -290,7 +310,10 @@ fun AudiobooksScreen(viewModel: PlayerViewModel) {
             .filter { book ->
                 val title = book.title.lowercase()
                 val author = book.author.lowercase()
-                qs.any { alias -> title.contains(alias) || author.contains(alias) }
+                val narrator = book.narrator?.trim()?.lowercase().orEmpty()
+                qs.any { alias ->
+                    title.contains(alias) || author.contains(alias) || narrator.contains(alias)
+                }
             }
             .map { it.title }
             .distinct()
@@ -316,9 +339,13 @@ fun AudiobooksScreen(viewModel: PlayerViewModel) {
             autoAdvanceChapters = viewModel.autoAdvanceChapters.collectAsState().value,
             onDismiss = { showSettingsDialog = false },
             onSaveUrl = { url ->
-                viewModel.setCatalogUrl(url)
-                viewModel.loadCatalog()
-                showSettingsDialog = false
+                if (viewModel.setCatalogUrl(url)) {
+                    viewModel.loadCatalog()
+                    showSettingsDialog = false
+                    true
+                } else {
+                    false
+                }
             },
             onThemeModeChange = { viewModel.setThemeMode(it) },
             onWifiOnlyDownloadsChange = { viewModel.setWifiOnlyDownloads(it) },
@@ -902,6 +929,11 @@ fun AudiobooksScreen(viewModel: PlayerViewModel) {
                                                         .putExtra(BookDetailActivity.EXTRA_BOOK_ID, book.id),
                                                 )
                                             },
+                                            onNarratorClick = { name ->
+                                                catalogSearchQuery = name.trim()
+                                                selectedTab = Tab.Catalog
+                                                catalogView = CatalogView.All
+                                            },
                                         )
                                     }
                                 }
@@ -923,6 +955,11 @@ fun AudiobooksScreen(viewModel: PlayerViewModel) {
                                         Intent(context, BookDetailActivity::class.java)
                                             .putExtra(BookDetailActivity.EXTRA_BOOK_ID, book.id)
                                     )
+                                },
+                                onNarratorClick = { name ->
+                                    catalogSearchQuery = name.trim()
+                                    selectedTab = Tab.Catalog
+                                    catalogView = CatalogView.All
                                 },
                             )
                         }
@@ -1056,6 +1093,11 @@ private fun TrackItem(
                         contentDescription = if (isPlaying) "Пауза" else "Воспроизвести",
                         tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(28.dp),
+
+
+
+
+
                     )
                 }
             }
@@ -1181,7 +1223,7 @@ private fun SettingsDialog(
     autoAdvanceChapters: Boolean,
     onClearListeningHistory: () -> Unit,
     onDismiss: () -> Unit,
-    onSaveUrl: (String) -> Unit,
+    onSaveUrl: (String) -> Boolean,
     onThemeModeChange: (String) -> Unit,
     onWifiOnlyDownloadsChange: (Boolean) -> Unit,
     onOfflineOnlyPlaybackChange: (Boolean) -> Unit,
@@ -1189,6 +1231,7 @@ private fun SettingsDialog(
     onAutoAdvanceChaptersChange: (Boolean) -> Unit,
 ) {
     var url by remember(currentUrl) { mutableStateOf(currentUrl) }
+    var urlFieldError by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Настройки") },
@@ -1223,11 +1266,20 @@ private fun SettingsDialog(
                 )
                 OutlinedTextField(
                     value = url,
-                    onValueChange = { url = it },
+                    onValueChange = {
+                        url = it
+                        urlFieldError = null
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text("http://192.168.1.5:3000") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
+                    isError = urlFieldError != null,
+                    supportingText = {
+                        if (urlFieldError != null) {
+                            Text(urlFieldError!!)
+                        }
+                    },
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
@@ -1332,7 +1384,13 @@ private fun SettingsDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onSaveUrl(url) }) { Text("Сохранить") }
+            Button(
+                onClick = {
+                    if (!onSaveUrl(url)) {
+                        urlFieldError = "Укажите адрес с http:// или https:// и именем хоста (например http://192.168.1.5:3000)."
+                    }
+                },
+            ) { Text("Сохранить") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Отмена") }
@@ -1397,6 +1455,7 @@ private fun AboutDialog(
 private fun CatalogBookItem(
     book: CatalogBook,
     onClick: () -> Unit,
+    onNarratorClick: (String) -> Unit,
 ) {
     Card(
         modifier = Modifier
@@ -1449,6 +1508,28 @@ private fun CatalogBookItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                book.narrator?.trim()?.takeIf { it.isNotEmpty() }?.let { narrator ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Чтец: ",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = narrator,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onNarratorClick(narrator) },
+                        )
+                    }
+                }
                 if (!book.cycleName.isNullOrBlank()) {
                     Text(
                         text = buildString {

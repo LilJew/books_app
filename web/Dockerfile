@@ -11,6 +11,7 @@ RUN npm install --omit=dev
 
 COPY server.js ./
 COPY db.js ./
+COPY scripts ./scripts/
 COPY public ./public/
 RUN mkdir -p /data
 

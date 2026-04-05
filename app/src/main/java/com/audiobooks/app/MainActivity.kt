@@ -1,6 +1,7 @@
 package com.audiobooks.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -23,6 +25,13 @@ import com.audiobooks.app.ui.AudiobooksScreen
 import com.audiobooks.app.ui.theme.AudiobooksTheme
 
 class MainActivity : ComponentActivity() {
+
+    private val intentNavKey = mutableIntStateOf(0)
+
+    companion object {
+        /** Подставить в строку поиска каталога и открыть вкладку «Каталог» (например, по клику на чтеца). */
+        const val EXTRA_CATALOG_SEARCH = "catalog_search"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,10 +52,19 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
                 ) {
-                    AudiobooksScreen(viewModel = viewModel)
+                    AudiobooksScreen(
+                        viewModel = viewModel,
+                        intentNavigationKey = intentNavKey.intValue,
+                    )
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intentNavKey.intValue++
     }
 
     override fun onDestroy() {

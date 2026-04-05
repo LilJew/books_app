@@ -132,6 +132,14 @@ body {
   gap: 12px;
 }
 
+.toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
 .search-input {
   flex: 1;
   min-width: 200px;
@@ -672,6 +680,39 @@ body {
 
 .form .file-input {
   padding: 8px 0;
+}
+
+.cover-preview-wrap {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface2);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.cover-preview-wrap[hidden] {
+  display: none !important;
+}
+
+.cover-preview-label {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.cover-preview-img {
+  display: block;
+  max-width: 100%;
+  max-height: 220px;
+  width: auto;
+  height: auto;
+  margin: 0 auto;
+  border-radius: var(--radius-sm);
+  object-fit: contain;
+  box-shadow: var(--shadow);
 }
 
 .form .edit-file-label .current-file {

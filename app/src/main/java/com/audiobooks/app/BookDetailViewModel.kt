@@ -15,6 +15,7 @@ import com.audiobooks.app.BuildConfig
 import com.audiobooks.app.catalog.CatalogBook
 import com.audiobooks.app.catalog.CatalogChapter
 import com.audiobooks.app.catalog.CatalogRepository
+import com.audiobooks.app.catalog.CatalogUrlValidator
 import com.audiobooks.app.downloads.DownloadProgress
 import com.audiobooks.app.downloads.DownloadChapter
 import com.audiobooks.app.downloads.DownloadsRepository
@@ -142,7 +143,7 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun loadBook(bookId: Long) {
-        val baseUrl = prefs.getString(catalogUrlKey, BuildConfig.DEFAULT_CATALOG_URL) ?: BuildConfig.DEFAULT_CATALOG_URL
+        val baseUrl = getCatalogBaseUrl()
         if (baseUrl.isBlank()) {
             _loading.value = false
             _error.value = "Не задан адрес каталога"
@@ -189,10 +190,12 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun getCatalogBaseUrl(): String =
-        (prefs.getString(catalogUrlKey, BuildConfig.DEFAULT_CATALOG_URL) ?: BuildConfig.DEFAULT_CATALOG_URL)
-            .trim()
-            .removeSuffix("/")
+    fun getCatalogBaseUrl(): String {
+        val raw = prefs.getString(catalogUrlKey, BuildConfig.DEFAULT_CATALOG_URL) ?: BuildConfig.DEFAULT_CATALOG_URL
+        val trimmed = raw.trim().removeSuffix("/")
+        if (trimmed.isEmpty()) return ""
+        return if (CatalogUrlValidator.isValidCatalogBaseUrl(raw.trim())) trimmed else ""
+    }
 
     fun loadContinueForBook(catalogBookId: Long) {
         ContinueRepository.init(getApplication())

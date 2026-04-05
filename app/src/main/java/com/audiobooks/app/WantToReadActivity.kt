@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.audiobooks.app.catalog.CatalogUrlValidator
 import com.audiobooks.app.BuildConfig
 import coil.compose.AsyncImage
 import com.audiobooks.app.ui.theme.AudiobooksTheme
@@ -78,11 +79,13 @@ private fun WantToReadScreen(
     var list by remember { mutableStateOf(WantToReadRepository.getList()) }
     val context = LocalContext.current
     val catalogBaseUrl = remember(context) {
-        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+        val raw = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
             .getString("catalog_url", BuildConfig.DEFAULT_CATALOG_URL)
-            ?.trim()
-            ?.removeSuffix("/")
             ?: BuildConfig.DEFAULT_CATALOG_URL
+        val t = raw.trim().removeSuffix("/")
+        if (t.isEmpty()) return@remember ""
+        if (!CatalogUrlValidator.isValidCatalogBaseUrl(raw.trim())) return@remember ""
+        t
     }
 
     Scaffold(

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Админка — каталог аудиокниг</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="admin.css">
+</head>
+<body>
+  <div id="admin-app" class="admin-app">
+    <header class="header">
+      <h1 class="logo"><span class="logo-icon" aria-hidden="true">📚</span>Админка</h1>
+      <nav class="nav">
+        <a href="/" class="nav-link">К каталогу</a>
+      </nav>
+    </header>
+    <main class="main admin-main">
+      <p id="admin-config-warning" class="admin-warning" style="display: none;">
+        На сервере не задана переменная <code>ADMIN_PASSWORD</code>. Вход в админку недоступен.
+        Для сценариев с API-ключом используйте заголовок <code>X-Admin-Key</code> (см. документацию).
+      </p>
+
+      <section id="login-panel" class="admin-card">
+        <h2>Вход</h2>
+        <p class="admin-hint">Пароль задаётся в окружении сервера <code>ADMIN_PASSWORD</code>.</p>
+        <form id="login-form" class="form">
+          <label>
+            <span>Пароль</span>
+            <input type="password" id="admin-password" name="password" autocomplete="current-password" required>
+          </label>
+          <p id="login-error" class="admin-error" style="display: none;" role="alert"></p>
+          <button type="submit" class="btn primary">Войти</button>
+        </form>
+      </section>
+
+      <section id="admin-panel" class="admin-card" style="display: none;">
+        <h2>Обслуживание каталога</h2>
+        <p class="admin-hint">Опасные операции. Перед выполнением сделайте резервную копию БД и данных.</p>
+        <div class="admin-actions">
+          <button type="button" class="btn secondary" id="btn-purge-empty-files" title="Убрать из каталога записи о файлах размером 0 байт или отсутствующих на диске">
+            Удалить пустые файлы
+          </button>
+          <button type="button" class="btn secondary" id="btn-delete-empty-books" title="Удалить книги, у которых нет ни аудио, ни текстовых файлов">
+            Удалить пустые книги
+          </button>
+        </div>
+        <p id="admin-result" class="admin-result" aria-live="polite"></p>
+        <button type="button" class="btn secondary small" id="btn-logout">Выйти</button>
+      </section>
+    </main>
+  </div>
+  <script src="admin.js"></script>
+</body>
+</html>

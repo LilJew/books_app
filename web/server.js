@@ -1,8 +1,9 @@
 import express from 'express';
 import multer from 'multer';
 import { fileURLToPath } from 'url';
-import { dirname, join } from 'path';
+import { dirname, join, basename, resolve, relative } from 'path';
 import { mkdirSync, existsSync, unlinkSync, renameSync, readFileSync, statSync } from 'fs';
+import { randomBytes, createHash, timingSafeEqual } from 'crypto';
 import * as db from './db.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -12,9 +13,119 @@ const PORT = process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || __dirname;
 const UPLOADS_DIR = join(DATA_DIR, 'uploads');
 if (!existsSync(UPLOADS_DIR)) mkdirSync(UPLOADS_DIR, { recursive: true });
+const UPLOADS_ROOT = resolve(UPLOADS_DIR);
+
+/**
+ * Абсолютный путь внутри каталога uploads или null при path traversal / абсолютном пути в БД.
+ */
+function safeResolveUploads(rel) {
+  if (rel == null || String(rel).trim() === '') return null;
+  const s = String(rel).replace(/\\/g, '/');
+  if (s.includes('\0')) return null;
+  if (s.startsWith('/') || /^[a-zA-Z]:/.test(s)) return null;
+  const abs = resolve(UPLOADS_ROOT, s);
+  const relOut = relative(UPLOADS_ROOT, abs);
+  if (relOut.startsWith('..') || relOut === '..') return null;
+  return abs;
+}
+
+function sanitizeFilenameForContentDisposition(name) {
+  return String(name || 'file').replace(/[\r\n"]/g, '_').replace(/[/\\]/g, '_').slice(0, 255) || 'file';
+}
+
+/** Только http(s) для внешней обложки; иначе null (не сохраняем опасные схемы). */
+function sanitizeCoverUrl(input) {
+  if (input == null || String(input).trim() === '') return null;
+  const s = String(input).trim();
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    return s;
+  } catch {
+    return null;
+  }
+}
+
+const ADMIN_SESSION_COOKIE = 'audiobooks_admin_session';
+const ADMIN_SESSION_MS = 24 * 60 * 60 * 1000;
+/** token -> expiry timestamp */
+const adminSessions = new Map();
+
+function parseCookies(req) {
+  const raw = req.headers.cookie;
+  if (!raw) return {};
+  const out = {};
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    try {
+      out[k] = decodeURIComponent(v);
+    } catch {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function hashAdminSecret(value) {
+  return createHash('sha256').update(String(value), 'utf8').digest();
+}
+
+function verifyAdminPassword(input) {
+  const expected = process.env.ADMIN_PASSWORD;
+  if (!expected) return false;
+  const a = hashAdminSecret(input);
+  const b = hashAdminSecret(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function createAdminSession() {
+  const token = randomBytes(32).toString('hex');
+  adminSessions.set(token, Date.now() + ADMIN_SESSION_MS);
+  return token;
+}
+
+/** POST /api/maintenance/*: заголовок X-Admin-Key / Bearer, либо сессия после POST /api/admin/login */
+function requireAdmin(req, res, next) {
+  const apiKey = process.env.ADMIN_API_KEY;
+  if (apiKey) {
+    const hdr = req.get('x-admin-key') || req.get('authorization')?.replace(/^Bearer\s+/i, '');
+    if (hdr === apiKey) return next();
+  }
+  const token = parseCookies(req)[ADMIN_SESSION_COOKIE];
+  if (token && adminSessions.has(token)) {
+    const exp = adminSessions.get(token);
+    if (exp > Date.now()) return next();
+    adminSessions.delete(token);
+  }
+  return res.status(401).json({ error: 'Unauthorized' });
+}
 
 function safeFilename(name) {
   return (name || 'audio').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120) || 'audio';
+}
+
+/**
+ * Имя файла из multipart: multer часто отдаёт UTF-8 как latin1 → «кракозябры».
+ * Плюс только basename (без путей).
+ */
+function decodeUploadOriginalName(name) {
+  if (name == null || name === '') return '';
+  let s = basename(String(name).replace(/\0/g, ''));
+  try {
+    s = Buffer.from(s, 'latin1').toString('utf8');
+  } catch (_) {}
+  return s.normalize('NFC').trim().slice(0, 500) || 'file';
+}
+
+function uploadExt(originalname, fallbackExt) {
+  const n = originalname && String(originalname).includes('.')
+    ? String(originalname).slice(String(originalname).lastIndexOf('.')).toLowerCase()
+    : '';
+  if (n && /^\.[a-z0-9]{1,8}$/i.test(n)) return n;
+  return fallbackExt.startsWith('.') ? fallbackExt : `.${fallbackExt}`;
 }
 
 /** Папка для книги по названию (безопасное имя для ФС). */
@@ -41,15 +152,75 @@ function contentTypeForAudio(filename) {
   }
 }
 
+/** Файл отсутствует на диске или имеет размер 0 байт. */
+function isFileMissingOrEmpty(absPath) {
+  if (!existsSync(absPath)) return true;
+  try {
+    return statSync(absPath).size === 0;
+  } catch {
+    return true;
+  }
+}
+
+/** Полное удаление книги: аудио, текстовые версии, legacy-текст, обложка, запись в books. */
+async function deleteBookCascade(bookId) {
+  const book = await db.get('SELECT id, cover_filename FROM books WHERE id = ?', [bookId]);
+  if (!book) return false;
+
+  const audioRows = await db.all('SELECT filename FROM book_files WHERE book_id = ?', [bookId]);
+  for (const row of audioRows) {
+    const p = safeResolveUploads(row.filename);
+    if (p && existsSync(p)) {
+      try {
+        unlinkSync(p);
+      } catch (_) {}
+    }
+  }
+  await db.run('DELETE FROM book_files WHERE book_id = ?', [bookId]);
+
+  const textFileRows = await db.all('SELECT filename FROM book_text_files WHERE book_id = ?', [bookId]);
+  for (const row of textFileRows) {
+    const p = safeResolveUploads(row.filename);
+    if (p && existsSync(p)) {
+      try {
+        unlinkSync(p);
+      } catch (_) {}
+    }
+  }
+  await db.run('DELETE FROM book_text_files WHERE book_id = ?', [bookId]);
+
+  const legacyText = await db.get('SELECT filename FROM book_texts WHERE book_id = ?', [bookId]);
+  if (legacyText?.filename) {
+    const p = safeResolveUploads(legacyText.filename);
+    if (p && existsSync(p)) {
+      try {
+        unlinkSync(p);
+      } catch (_) {}
+    }
+  }
+  await db.run('DELETE FROM book_texts WHERE book_id = ?', [bookId]);
+
+  if (book.cover_filename) {
+    const p = safeResolveUploads(book.cover_filename);
+    if (p && existsSync(p)) {
+      try {
+        unlinkSync(p);
+      } catch (_) {}
+    }
+  }
+
+  await db.run('DELETE FROM books WHERE id = ?', [bookId]);
+  return true;
+}
+
 /** Сохраняем в общую папку; в обработчике переносим в папку книги */
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, UPLOADS_DIR),
   filename: (req, file, cb) => {
     const id = req.params.id;
-    const ext = (file.originalname && file.originalname.includes('.'))
-      ? file.originalname.slice(file.originalname.lastIndexOf('.')).toLowerCase() : '.mp3';
-    const base = safeFilename(file.originalname?.replace(/\.[^.]+$/, '') || 'part');
-    cb(null, `book_${id}_${Date.now()}_${base}${ext}`);
+    const ext = uploadExt(file.originalname, '.mp3');
+    const rand = randomBytes(8).toString('hex');
+    cb(null, `book_${id}_${Date.now()}_${rand}${ext}`);
   },
 });
 const upload = multer({
@@ -77,10 +248,9 @@ const coverStorage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, UPLOADS_DIR),
   filename: (req, file, cb) => {
     const id = req.params.id;
-    const ext = (file.originalname && file.originalname.includes('.'))
-      ? file.originalname.slice(file.originalname.lastIndexOf('.')).toLowerCase() : '.jpg';
-    const safe = (file.originalname || 'cover').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'cover';
-    cb(null, `cover_${id}_${safe}${ext}`);
+    const ext = uploadExt(file.originalname, '.jpg');
+    const rand = randomBytes(8).toString('hex');
+    cb(null, `cover_${id}_${Date.now()}_${rand}${ext}`);
   },
 });
 const uploadCover = multer({
@@ -92,7 +262,62 @@ const uploadCover = multer({
   },
 });
 
-app.use(express.json());
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+app.use(express.json({ limit: '512kb' }));
+
+app.get('/admin', (req, res) => {
+  res.sendFile(join(__dirname, 'public', 'admin.html'));
+});
+
+app.get('/api/admin/me', (req, res) => {
+  const token = parseCookies(req)[ADMIN_SESSION_COOKIE];
+  const valid =
+    token &&
+    adminSessions.has(token) &&
+    adminSessions.get(token) > Date.now();
+  res.json({
+    ok: !!valid,
+    passwordConfigured: !!process.env.ADMIN_PASSWORD,
+  });
+});
+
+app.post('/api/admin/login', (req, res) => {
+  try {
+    if (!process.env.ADMIN_PASSWORD) {
+      return res.status(503).json({ error: 'ADMIN_PASSWORD is not configured on the server' });
+    }
+    const password = req.body?.password;
+    if (password == null || typeof password !== 'string') {
+      return res.status(400).json({ error: 'password is required' });
+    }
+    if (!verifyAdminPassword(password)) {
+      return res.status(401).json({ error: 'Invalid password' });
+    }
+    const token = createAdminSession();
+    res.cookie(ADMIN_SESSION_COOKIE, token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      path: '/',
+      maxAge: ADMIN_SESSION_MS,
+    });
+    return res.json({ ok: true });
+  } catch (e) {
+    return res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/admin/logout', (req, res) => {
+  const token = parseCookies(req)[ADMIN_SESSION_COOKIE];
+  if (token) adminSessions.delete(token);
+  res.clearCookie(ADMIN_SESSION_COOKIE, { path: '/' });
+  res.json({ ok: true });
+});
+
 app.use(express.static(join(__dirname, 'public')));
 
 // GET /api/books — список всех книг (добавляем количество файлов и первый файл для обратной совместимости)
@@ -193,19 +418,19 @@ app.post('/api/books/deduplicate', async (req, res) => {
       const id = book.id;
       const fileRows = await db.all('SELECT filename FROM book_files WHERE book_id = ?', [id]);
       for (const row of fileRows) {
-        const path = join(UPLOADS_DIR, row.filename);
-        if (existsSync(path)) unlinkSync(path);
+        const fp = safeResolveUploads(row.filename);
+        if (fp && existsSync(fp)) unlinkSync(fp);
       }
       await db.run('DELETE FROM book_files WHERE book_id = ?', [id]);
       const textRow = await db.get('SELECT filename FROM book_texts WHERE book_id = ?', [id]);
       if (textRow?.filename) {
-        const path = join(UPLOADS_DIR, textRow.filename);
-        if (existsSync(path)) unlinkSync(path);
+        const fp = safeResolveUploads(textRow.filename);
+        if (fp && existsSync(fp)) unlinkSync(fp);
       }
       await db.run('DELETE FROM book_texts WHERE book_id = ?', [id]);
       if (book.cover_filename) {
-        const path = join(UPLOADS_DIR, book.cover_filename);
-        if (existsSync(path)) unlinkSync(path);
+        const fp = safeResolveUploads(book.cover_filename);
+        if (fp && existsSync(fp)) unlinkSync(fp);
       }
       await db.run('DELETE FROM books WHERE id = ?', [id]);
       removed++;
@@ -311,12 +536,16 @@ app.post('/api/books/:id/text', uploadText.single('file'), async (req, res) => {
     const dir = join(UPLOADS_DIR, folder);
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
 
-    const fromPath = join(UPLOADS_DIR, req.file.filename);
+    const fromPath = safeResolveUploads(req.file.filename);
     const newFilename = `${folder}/${req.file.filename}`;
-    const toPath = join(UPLOADS_DIR, newFilename);
+    const toPath = safeResolveUploads(newFilename);
+    if (!fromPath || !toPath) {
+      if (fromPath && existsSync(fromPath)) try { unlinkSync(fromPath); } catch (_) {}
+      return res.status(400).json({ error: 'Invalid path' });
+    }
     if (existsSync(fromPath)) renameSync(fromPath, toPath);
 
-    const originalName = req.file.originalname || newFilename.replace(/^book_\d+_\d+_/, '');
+    const originalName = decodeUploadOriginalName(req.file.originalname) || basename(newFilename);
     await db.run(
       'INSERT INTO book_text_files (book_id, filename, original_name, mime) VALUES (?, ?, ?, ?)',
       [id, newFilename, originalName, req.file.mimetype || null],
@@ -352,9 +581,9 @@ app.get('/api/books/:id/text', async (req, res) => {
     const row = latest || legacy;
     if (!row) return res.status(404).json({ error: 'Not found' });
 
-    const filePath = join(UPLOADS_DIR, row.filename);
-    if (!existsSync(filePath)) return res.status(404).json({ error: 'File not found' });
-    const downloadName = row.original_name || row.filename.split('/').pop() || 'book.txt';
+    const filePath = safeResolveUploads(row.filename);
+    if (!filePath || !existsSync(filePath)) return res.status(404).json({ error: 'File not found' });
+    const downloadName = sanitizeFilenameForContentDisposition(row.original_name || row.filename.split('/').pop() || 'book.txt');
     res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
     res.sendFile(filePath);
   } catch (e) {
@@ -376,8 +605,8 @@ app.get('/api/books/:id/text/content', async (req, res) => {
     const row = latest || legacy;
     if (!row) return res.status(404).json({ error: 'Not found' });
 
-    const filePath = join(UPLOADS_DIR, row.filename);
-    if (!existsSync(filePath)) return res.status(404).json({ error: 'File not found' });
+    const filePath = safeResolveUploads(row.filename);
+    if (!filePath || !existsSync(filePath)) return res.status(404).json({ error: 'File not found' });
     const ext = (row.filename.split('.').pop() || '').toLowerCase();
     const canInline = ['txt', 'md', 'html', 'htm'].includes(ext) || (row.mime && /^text\//.test(row.mime));
     if (!canInline) return res.status(415).json({ error: 'Unsupported for inline view' });
@@ -410,9 +639,9 @@ app.get('/api/books/:id/text/:textId', async (req, res) => {
     if (!Number.isFinite(bookId) || !Number.isFinite(textId)) return res.status(400).json({ error: 'Bad request' });
     const row = await db.get('SELECT filename, original_name FROM book_text_files WHERE id = ? AND book_id = ?', [textId, bookId]);
     if (!row) return res.status(404).json({ error: 'Not found' });
-    const filePath = join(UPLOADS_DIR, row.filename);
-    if (!existsSync(filePath)) return res.status(404).json({ error: 'File not found' });
-    const downloadName = row.original_name || row.filename.split('/').pop() || 'book.txt';
+    const filePath = safeResolveUploads(row.filename);
+    if (!filePath || !existsSync(filePath)) return res.status(404).json({ error: 'File not found' });
+    const downloadName = sanitizeFilenameForContentDisposition(row.original_name || row.filename.split('/').pop() || 'book.txt');
     res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
     res.sendFile(filePath);
   } catch (e) {
@@ -427,8 +656,8 @@ app.get('/api/books/:id/text/:textId/content', async (req, res) => {
     const textId = Number(req.params.textId);
     const row = await db.get('SELECT filename, mime FROM book_text_files WHERE id = ? AND book_id = ?', [textId, bookId]);
     if (!row) return res.status(404).json({ error: 'Not found' });
-    const filePath = join(UPLOADS_DIR, row.filename);
-    if (!existsSync(filePath)) return res.status(404).json({ error: 'File not found' });
+    const filePath = safeResolveUploads(row.filename);
+    if (!filePath || !existsSync(filePath)) return res.status(404).json({ error: 'File not found' });
     const ext = (row.filename.split('.').pop() || '').toLowerCase();
     const canInline = ['txt', 'md', 'html', 'htm'].includes(ext) || (row.mime && /^text\//.test(row.mime));
     if (!canInline) return res.status(415).json({ error: 'Unsupported for inline view' });
@@ -449,8 +678,8 @@ app.delete('/api/books/:id/text/:textId', async (req, res) => {
     const textId = Number(req.params.textId);
     const row = await db.get('SELECT filename FROM book_text_files WHERE id = ? AND book_id = ?', [textId, bookId]);
     if (!row) return res.status(404).json({ error: 'Not found' });
-    const filePath = join(UPLOADS_DIR, row.filename);
-    if (existsSync(filePath)) unlinkSync(filePath);
+    const filePath = safeResolveUploads(row.filename);
+    if (filePath && existsSync(filePath)) unlinkSync(filePath);
     await db.run('DELETE FROM book_text_files WHERE id = ?', [textId]);
     await db.run(`UPDATE books SET updated_at = ${db.nowExpr()} WHERE id = ?`, [bookId]);
     res.status(204).send();
@@ -478,7 +707,7 @@ app.post('/api/books', async (req, res) => {
       String(author).trim(),
       narrator ? String(narrator).trim() : null,
       description ? String(description).trim() : null,
-      cover_url ? String(cover_url).trim() : null,
+      cover_url != null ? sanitizeCoverUrl(cover_url) : null,
       duration_seconds != null ? Number(duration_seconds) : null,
       cycleName && cycleName !== 'null' ? cycleName : null,
       cycleOrderValue,
@@ -523,7 +752,7 @@ app.put('/api/books/:id', async (req, res) => {
       author != null ? String(author).trim() : existing.author,
       narrator !== undefined ? (narrator ? String(narrator).trim() : null) : existing.narrator,
       description !== undefined ? (description ? String(description).trim() : null) : existing.description,
-      cover_url !== undefined ? (cover_url ? String(cover_url).trim() : null) : existing.cover_url,
+      cover_url !== undefined ? sanitizeCoverUrl(cover_url) : existing.cover_url,
       duration_seconds !== undefined ? (duration_seconds != null ? Number(duration_seconds) : null) : existing.duration_seconds,
       nextCycleName,
       nextCycleOrder,
@@ -546,11 +775,15 @@ app.post('/api/books/:id/file', upload.single('file'), async (req, res) => {
     const folder = safeFolderName(book.title, id);
     const dir = join(UPLOADS_DIR, folder);
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-    const fromPath = join(UPLOADS_DIR, req.file.filename);
+    const fromPath = safeResolveUploads(req.file.filename);
     const newFilename = `${folder}/${req.file.filename}`;
-    const toPath = join(UPLOADS_DIR, newFilename);
+    const toPath = safeResolveUploads(newFilename);
+    if (!fromPath || !toPath) {
+      if (fromPath && existsSync(fromPath)) try { unlinkSync(fromPath); } catch (_) {}
+      return res.status(400).json({ error: 'Invalid path' });
+    }
     if (existsSync(fromPath)) renameSync(fromPath, toPath);
-    const originalName = req.file.originalname || newFilename.replace(/^book_\d+_\d+_/, '');
+    const originalName = decodeUploadOriginalName(req.file.originalname) || basename(newFilename);
     const maxOrder = await db.get('SELECT COALESCE(MAX(sort_order), -1) + 1 AS next FROM book_files WHERE book_id = ?', [id]);
     const sortOrder = maxOrder?.next ?? 0;
     await db.run('INSERT INTO book_files (book_id, filename, original_name, sort_order) VALUES (?, ?, ?, ?)', [id, newFilename, originalName, sortOrder]);
@@ -576,9 +809,9 @@ app.get('/api/books/:id/file/:fileId?', async (req, res) => {
       row = await db.get('SELECT filename, original_name FROM book_files WHERE book_id = ? ORDER BY sort_order, id LIMIT 1', [id]);
     }
     if (!row) return res.status(404).json({ error: 'Not found' });
-    const filePath = join(UPLOADS_DIR, row.filename);
-    if (!existsSync(filePath)) return res.status(404).json({ error: 'File not found' });
-    const downloadName = row.original_name || row.filename.replace(/^book_\d+_\d+_/, '');
+    const filePath = safeResolveUploads(row.filename);
+    if (!filePath || !existsSync(filePath)) return res.status(404).json({ error: 'File not found' });
+    const downloadName = sanitizeFilenameForContentDisposition(row.original_name || row.filename.replace(/^book_\d+_\d+_/, ''));
     res.setHeader('Content-Type', contentTypeForAudio(row.filename));
     // Для воспроизведения в браузере лучше inline (attachment мешает некоторым браузерам/плеерам).
     res.setHeader('Content-Disposition', `inline; filename="${downloadName}"`);
@@ -598,15 +831,15 @@ app.delete('/api/books/:id/file', async (req, res) => {
     if (fileId) {
       const row = await db.get('SELECT filename FROM book_files WHERE id = ? AND book_id = ?', [fileId, id]);
       if (row) {
-        const path = join(UPLOADS_DIR, row.filename);
-        if (existsSync(path)) unlinkSync(path);
+        const fp = safeResolveUploads(row.filename);
+        if (fp && existsSync(fp)) unlinkSync(fp);
         await db.run('DELETE FROM book_files WHERE id = ?', [fileId]);
       }
     } else {
       const rows = await db.all('SELECT filename FROM book_files WHERE book_id = ?', [id]);
       for (const row of rows) {
-        const path = join(UPLOADS_DIR, row.filename);
-        if (existsSync(path)) unlinkSync(path);
+        const fp = safeResolveUploads(row.filename);
+        if (fp && existsSync(fp)) unlinkSync(fp);
       }
       await db.run('DELETE FROM book_files WHERE book_id = ?', [id]);
     }
@@ -629,14 +862,18 @@ app.post('/api/books/:id/cover', uploadCover.single('cover'), async (req, res) =
     const folder = safeFolderName(book.title, id);
     const dir = join(UPLOADS_DIR, folder);
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-    const fromPath = join(UPLOADS_DIR, req.file.filename);
+    const fromPath = safeResolveUploads(req.file.filename);
     const newFilename = `${folder}/${req.file.filename}`;
-    const toPath = join(UPLOADS_DIR, newFilename);
+    const toPath = safeResolveUploads(newFilename);
+    if (!fromPath || !toPath) {
+      if (fromPath && existsSync(fromPath)) try { unlinkSync(fromPath); } catch (_) {}
+      return res.status(400).json({ error: 'Invalid path' });
+    }
     if (existsSync(fromPath)) renameSync(fromPath, toPath);
     const oldFilename = book.cover_filename;
     if (oldFilename) {
-      const oldPath = join(UPLOADS_DIR, oldFilename);
-      if (existsSync(oldPath)) unlinkSync(oldPath);
+      const oldPath = safeResolveUploads(oldFilename);
+      if (oldPath && existsSync(oldPath)) unlinkSync(oldPath);
     }
     await db.run(`UPDATE books SET cover_filename = ?, cover_url = NULL, updated_at = ${db.nowExpr()} WHERE id = ?`, [newFilename, id]);
     const updated = await db.get('SELECT * FROM books WHERE id = ?', [id]);
@@ -652,8 +889,8 @@ app.get('/api/books/:id/cover', async (req, res) => {
     const id = Number(req.params.id);
     const book = await db.get('SELECT cover_filename FROM books WHERE id = ?', [id]);
     if (!book || !book.cover_filename) return res.status(404).json({ error: 'Not found' });
-    const filePath = join(UPLOADS_DIR, book.cover_filename);
-    if (!existsSync(filePath)) return res.status(404).json({ error: 'File not found' });
+    const filePath = safeResolveUploads(book.cover_filename);
+    if (!filePath || !existsSync(filePath)) return res.status(404).json({ error: 'File not found' });
     res.sendFile(filePath);
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -667,8 +904,8 @@ app.delete('/api/books/:id/cover', async (req, res) => {
     const book = await db.get('SELECT cover_filename FROM books WHERE id = ?', [id]);
     if (!book) return res.status(404).json({ error: 'Not found' });
     if (book.cover_filename) {
-      const path = join(UPLOADS_DIR, book.cover_filename);
-      if (existsSync(path)) unlinkSync(path);
+      const fp = safeResolveUploads(book.cover_filename);
+      if (fp && existsSync(fp)) unlinkSync(fp);
       await db.run(`UPDATE books SET cover_filename = NULL, updated_at = ${db.nowExpr()} WHERE id = ?`, [id]);
     }
     const updated = await db.get('SELECT * FROM books WHERE id = ?', [id]);
@@ -678,29 +915,121 @@ app.delete('/api/books/:id/cover', async (req, res) => {
   }
 });
 
+// POST /api/maintenance/purge-empty-files — удалить из БД записи на пустые/отсутствующие файлы (+ обнулить битые обложки)
+app.post('/api/maintenance/purge-empty-files', requireAdmin, async (req, res) => {
+  try {
+    let removedAudio = 0;
+    let removedTextFiles = 0;
+    let removedLegacyText = 0;
+    let clearedCovers = 0;
+    const affectedBookIds = new Set();
+
+    const audioRows = await db.all('SELECT id, book_id, filename FROM book_files');
+    for (const row of audioRows) {
+      const fp = safeResolveUploads(row.filename);
+      if (!fp || !isFileMissingOrEmpty(fp)) continue;
+      if (existsSync(fp)) {
+        try {
+          unlinkSync(fp);
+        } catch (_) {}
+      }
+      await db.run('DELETE FROM book_files WHERE id = ?', [row.id]);
+      affectedBookIds.add(row.book_id);
+      removedAudio++;
+    }
+
+    const textRows = await db.all('SELECT id, book_id, filename FROM book_text_files');
+    for (const row of textRows) {
+      const fp = safeResolveUploads(row.filename);
+      if (!fp || !isFileMissingOrEmpty(fp)) continue;
+      if (existsSync(fp)) {
+        try {
+          unlinkSync(fp);
+        } catch (_) {}
+      }
+      await db.run('DELETE FROM book_text_files WHERE id = ?', [row.id]);
+      affectedBookIds.add(row.book_id);
+      removedTextFiles++;
+    }
+
+    const legacyRows = await db.all('SELECT id, book_id, filename FROM book_texts');
+    for (const row of legacyRows) {
+      const fp = safeResolveUploads(row.filename);
+      if (!fp || !isFileMissingOrEmpty(fp)) continue;
+      if (existsSync(fp)) {
+        try {
+          unlinkSync(fp);
+        } catch (_) {}
+      }
+      await db.run('DELETE FROM book_texts WHERE id = ?', [row.id]);
+      affectedBookIds.add(row.book_id);
+      removedLegacyText++;
+    }
+
+    const booksWithCover = await db.all('SELECT id, cover_filename FROM books WHERE cover_filename IS NOT NULL AND cover_filename != \'\'');
+    for (const b of booksWithCover) {
+      const fp = safeResolveUploads(b.cover_filename);
+      if (!fp || !isFileMissingOrEmpty(fp)) continue;
+      if (existsSync(fp)) {
+        try {
+          unlinkSync(fp);
+        } catch (_) {}
+      }
+      await db.run(`UPDATE books SET cover_filename = NULL, updated_at = ${db.nowExpr()} WHERE id = ?`, [b.id]);
+      clearedCovers++;
+    }
+
+    for (const bid of affectedBookIds) {
+      await db.run(`UPDATE books SET updated_at = ${db.nowExpr()} WHERE id = ?`, [bid]);
+    }
+
+    res.json({
+      ok: true,
+      removedAudio,
+      removedTextFiles,
+      removedLegacyText,
+      clearedCovers,
+      booksTouched: affectedBookIds.size,
+      message: `Удалено записей: аудио ${removedAudio}, текстовые ${removedTextFiles}, legacy-текст ${removedLegacyText}; обложек сброшено: ${clearedCovers}`,
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// POST /api/maintenance/delete-empty-books — книги без аудио и без любых текстовых файлов
+app.post('/api/maintenance/delete-empty-books', requireAdmin, async (req, res) => {
+  try {
+    const emptyBooks = await db.all(`
+      SELECT b.id FROM books b
+      WHERE NOT EXISTS (SELECT 1 FROM book_files f WHERE f.book_id = b.id)
+      AND NOT EXISTS (SELECT 1 FROM book_text_files t WHERE t.book_id = b.id)
+      AND NOT EXISTS (SELECT 1 FROM book_texts s WHERE s.book_id = b.id)
+    `);
+    const removedIds = [];
+    for (const row of emptyBooks) {
+      const ok = await deleteBookCascade(row.id);
+      if (ok) removedIds.push(row.id);
+    }
+    const sampleIds = removedIds.length <= 30 ? removedIds : removedIds.slice(0, 30);
+    res.json({
+      ok: true,
+      removedBooks: removedIds.length,
+      sampleIds,
+      truncatedIds: removedIds.length > 30,
+      message: `Удалено пустых книг (нет аудио и нет текстовых версий): ${removedIds.length}`,
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // DELETE /api/books/:id
 app.delete('/api/books/:id', async (req, res) => {
   try {
     const id = Number(req.params.id);
-    const book = await db.get('SELECT cover_filename FROM books WHERE id = ?', [id]);
-    const fileRows = await db.all('SELECT filename FROM book_files WHERE book_id = ?', [id]);
-    for (const row of fileRows) {
-      const path = join(UPLOADS_DIR, row.filename);
-      if (existsSync(path)) unlinkSync(path);
-    }
-    await db.run('DELETE FROM book_files WHERE book_id = ?', [id]);
-    const textRow = await db.get('SELECT filename FROM book_texts WHERE book_id = ?', [id]);
-    if (textRow?.filename) {
-      const path = join(UPLOADS_DIR, textRow.filename);
-      if (existsSync(path)) unlinkSync(path);
-    }
-    await db.run('DELETE FROM book_texts WHERE book_id = ?', [id]);
-    if (book?.cover_filename) {
-      const path = join(UPLOADS_DIR, book.cover_filename);
-      if (existsSync(path)) unlinkSync(path);
-    }
-    const info = await db.run('DELETE FROM books WHERE id = ?', [id]);
-    if (info.changes === 0) return res.status(404).json({ error: 'Not found' });
+    const ok = await deleteBookCascade(id);
+    if (!ok) return res.status(404).json({ error: 'Not found' });
     res.status(204).send();
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -727,9 +1056,10 @@ async function runFileFolderMigration() {
       const baseName = parts[parts.length - 1];
       if (!baseName) continue;
 
-      const oldPath = join(UPLOADS_DIR, f.filename);
+      const oldPath = safeResolveUploads(f.filename);
       const targetFilename = `${folder}/${baseName}`;
-      const newPath = join(UPLOADS_DIR, targetFilename);
+      const newPath = safeResolveUploads(targetFilename);
+      if (!oldPath || !newPath) continue;
 
       // Если уже в правильном месте — ничего не делаем.
       if (f.filename === targetFilename) continue;
@@ -747,9 +1077,10 @@ async function runFileFolderMigration() {
       const coverParts = String(book.cover_filename || '').split('/');
       const coverBase = coverParts[coverParts.length - 1];
       if (coverBase) {
-        const coverOldPath = join(UPLOADS_DIR, book.cover_filename);
+        const coverOldPath = safeResolveUploads(book.cover_filename);
         const coverTarget = `${folder}/${coverBase}`;
-        const coverNewPath = join(UPLOADS_DIR, coverTarget);
+        const coverNewPath = safeResolveUploads(coverTarget);
+        if (!coverOldPath || !coverNewPath) continue;
         if (book.cover_filename !== coverTarget && existsSync(coverOldPath)) {
           if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
           try {
@@ -764,9 +1095,10 @@ async function runFileFolderMigration() {
       const parts = String(textRow.filename || '').split('/');
       const baseName = parts[parts.length - 1];
       if (baseName) {
-        const oldPath = join(UPLOADS_DIR, textRow.filename);
+        const oldPath = safeResolveUploads(textRow.filename);
         const targetFilename = `${folder}/${baseName}`;
-        const newPath = join(UPLOADS_DIR, targetFilename);
+        const newPath = safeResolveUploads(targetFilename);
+        if (!oldPath || !newPath) continue;
         if (textRow.filename !== targetFilename && existsSync(oldPath)) {
           if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
           try {

@@ -12,6 +12,7 @@ import com.audiobooks.app.catalog.CatalogBook
 import com.audiobooks.app.catalog.CatalogChapter
 import com.audiobooks.app.catalog.CatalogCycle
 import com.audiobooks.app.catalog.CatalogRepository
+import com.audiobooks.app.catalog.CatalogUrlValidator
 import com.audiobooks.app.continueplaying.ContinueEntry
 import com.audiobooks.app.continueplaying.ContinueRepository
 import com.audiobooks.app.recent.RecentEntry
@@ -56,7 +57,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _tracks = MutableStateFlow<List<AudiobookTrack>>(emptyList())
     val tracks = _tracks.asStateFlow()
 
-    private val _catalogUrl = MutableStateFlow(prefs.getString(catalogUrlKey, BuildConfig.DEFAULT_CATALOG_URL) ?: BuildConfig.DEFAULT_CATALOG_URL)
+    private val _catalogUrl = MutableStateFlow(loadInitialCatalogUrl())
     val catalogUrl = _catalogUrl.asStateFlow()
 
     private val _catalogBooks = MutableStateFlow<List<CatalogBook>>(emptyList())
@@ -153,10 +154,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             ContinueEntry.Type.CATALOG -> {
                 val catalogBookId = entry.catalogBookId ?: return
                 val chapterId = -entry.trackId
-                val baseUrl = prefs.getString(catalogUrlKey, BuildConfig.DEFAULT_CATALOG_URL)
-                    ?.trim()
-                    ?.removeSuffix("/")
-                    ?: ""
+                val baseUrl = validatedCatalogBaseFromPrefs()
                 if (baseUrl.isBlank()) return
 
                 val offlineOnly = _offlineOnlyPlayback.value
@@ -264,7 +262,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun loadCatalogBookDetails(book: CatalogBook) {
         val url = _catalogUrl.value
-        if (url.isBlank()) {
+        if (url.isBlank() || !CatalogUrlValidator.isValidCatalogBaseUrl(url.trim())) {
             _currentCatalogChapters.value = emptyList()
             return
         }
@@ -295,7 +293,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         )
         loadRecent()
         val base = _catalogUrl.value.trim().removeSuffix("/")
-        if (base.isBlank()) return
+        if (base.isBlank() || !CatalogUrlValidator.isValidCatalogBaseUrl(_catalogUrl.value.trim())) return
         val audioUrl = "$base/api/books/${book.id}/file"
         val app = getApplication<Application>()
         val intent = Intent(app, PlaybackService::class.java).apply {
@@ -315,7 +313,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun playCatalogChapter(book: CatalogBook, chapter: CatalogChapter) {
         if (!book.hasAudio) return
         val base = _catalogUrl.value.trim().removeSuffix("/")
-        if (base.isBlank()) return
+        if (base.isBlank() || !CatalogUrlValidator.isValidCatalogBaseUrl(_catalogUrl.value.trim())) return
         val audioUrl = "$base/api/books/${book.id}/file/${chapter.id}"
         ContinueRepository.init(getApplication())
         ContinueRepository.setLastPlayed(
@@ -339,11 +337,41 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         loadContinue()
     }
 
-    fun setCatalogUrl(url: String) {
+    /**
+     * @return false если строка не пустая, но не является допустимым http(s) URL с хостом.
+     */
+    fun setCatalogUrl(url: String): Boolean {
         val trimmed = url.trim()
+        if (trimmed.isEmpty()) {
+            _catalogUrl.value = ""
+            prefs.edit().putString(catalogUrlKey, "").apply()
+            _catalogError.value = null
+            return true
+        }
+        if (!CatalogUrlValidator.isValidCatalogBaseUrl(trimmed)) {
+            return false
+        }
         _catalogUrl.value = trimmed
         prefs.edit().putString(catalogUrlKey, trimmed).apply()
         _catalogError.value = null
+        return true
+    }
+
+    private fun loadInitialCatalogUrl(): String {
+        val stored = prefs.getString(catalogUrlKey, BuildConfig.DEFAULT_CATALOG_URL) ?: BuildConfig.DEFAULT_CATALOG_URL
+        if (stored.isBlank()) return ""
+        if (!CatalogUrlValidator.isValidCatalogBaseUrl(stored)) {
+            prefs.edit().putString(catalogUrlKey, BuildConfig.DEFAULT_CATALOG_URL).apply()
+            return BuildConfig.DEFAULT_CATALOG_URL
+        }
+        return stored
+    }
+
+    private fun validatedCatalogBaseFromPrefs(): String {
+        val raw = prefs.getString(catalogUrlKey, BuildConfig.DEFAULT_CATALOG_URL) ?: BuildConfig.DEFAULT_CATALOG_URL
+        val t = raw.trim().removeSuffix("/")
+        if (t.isEmpty()) return ""
+        return if (CatalogUrlValidator.isValidCatalogBaseUrl(raw.trim())) t else ""
     }
 
     fun setThemeMode(mode: String) {

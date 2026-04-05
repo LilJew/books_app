@@ -18,13 +18,16 @@
         <a href="#" class="nav-link" data-page="add">Добавить</a>
         <a href="#" class="nav-link" data-page="batch">Пакетная загрузка</a>
         <a href="#" class="nav-link" data-page="duplicates">Дубликаты</a>
+        <a href="/admin" class="nav-link">Админка</a>
       </nav>
     </header>
     <main class="main">
       <section id="page-list" class="page active">
         <div class="toolbar">
           <input type="search" id="search-input" class="search-input" placeholder="Поиск по названию или автору" aria-label="Поиск по названию или автору">
-          <p class="count" id="books-count">Загрузка…</p>
+          <div class="toolbar-right">
+            <p class="count" id="books-count">Загрузка…</p>
+          </div>
         </div>
         <ul class="book-list" id="book-list"></ul>
         <div class="empty search-empty" id="search-empty" style="display: none;">
@@ -81,6 +84,10 @@
             <input type="url" name="cover_url" placeholder="URL картинки (https://…)">
             <span class="file-hint">или загрузите файл с ПК:</span>
             <input type="file" name="cover_file" accept="image/*,.jpg,.jpeg,.png,.gif,.webp" class="file-input">
+            <div class="cover-preview-wrap" id="add-cover-preview-wrap" hidden>
+              <span class="cover-preview-label">Предпросмотр</span>
+              <img class="cover-preview-img" id="add-cover-preview" alt="">
+            </div>
           </label>
           <label>
             <span>Длительность (секунды)</span>
@@ -130,6 +137,10 @@
             <input type="url" id="batch-cover-url" placeholder="URL картинки (https://…)">
             <span class="file-hint">или загрузите файл с ПК:</span>
             <input type="file" id="batch-cover-file" accept="image/*,.jpg,.jpeg,.png,.gif,.webp" class="file-input">
+            <div class="cover-preview-wrap" id="batch-cover-preview-wrap" hidden>
+              <span class="cover-preview-label">Предпросмотр</span>
+              <img class="cover-preview-img" id="batch-cover-preview" alt="">
+            </div>
           </label>
           <label>
             <span>MP3-файлы (части одной книги)</span>
@@ -231,6 +242,10 @@
             <span class="file-hint">или загрузите файл с ПК:</span>
             <input type="file" name="cover_file" accept="image/*,.jpg,.jpeg,.png,.gif,.webp" class="file-input">
             <button type="button" class="btn secondary small" id="btn-remove-cover" style="display: none;">Удалить загруженную обложку</button>
+            <div class="cover-preview-wrap" id="edit-cover-preview-wrap" hidden>
+              <span class="cover-preview-label">Предпросмотр</span>
+              <img class="cover-preview-img" id="edit-cover-preview" alt="">
+            </div>
           </label>
           <label>
             <span>Длительность (секунды)</span>

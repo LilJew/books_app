@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.audiobooks.app.BuildConfig
+import com.audiobooks.app.catalog.CatalogUrlValidator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -75,11 +76,15 @@ class TextReaderViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun getDownloadUrl(bookId: Long): String {
-        val baseUrl =
-            (prefs.getString(catalogUrlKey, BuildConfig.DEFAULT_CATALOG_URL) ?: BuildConfig.DEFAULT_CATALOG_URL)
-                .trim()
-                .removeSuffix("/")
+        val baseUrl = validatedCatalogBaseUrl()
         return "$baseUrl/api/books/$bookId/text"
+    }
+
+    private fun validatedCatalogBaseUrl(): String {
+        val raw = prefs.getString(catalogUrlKey, BuildConfig.DEFAULT_CATALOG_URL) ?: BuildConfig.DEFAULT_CATALOG_URL
+        val t = raw.trim().removeSuffix("/")
+        if (t.isEmpty()) return ""
+        return if (CatalogUrlValidator.isValidCatalogBaseUrl(raw.trim())) t else ""
     }
 
     fun clearExternalOpenRequest() {
@@ -87,10 +92,7 @@ class TextReaderViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private suspend fun fetchAndCacheText(bookId: Long): String = withContext(Dispatchers.IO) {
-        val baseUrl =
-            (prefs.getString(catalogUrlKey, BuildConfig.DEFAULT_CATALOG_URL) ?: BuildConfig.DEFAULT_CATALOG_URL)
-                .trim()
-                .removeSuffix("/")
+        val baseUrl = validatedCatalogBaseUrl()
         if (baseUrl.isBlank()) throw IllegalStateException("Не задан адрес каталога")
 
         val url = URL("$baseUrl/api/books/$bookId/text/content")

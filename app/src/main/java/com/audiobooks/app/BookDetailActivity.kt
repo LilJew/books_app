@@ -278,6 +278,37 @@ fun BookDetailScreen(
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            b.narrator?.trim()?.takeIf { it.isNotEmpty() }?.let { narrator ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = "Чтец: ",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = narrator,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable {
+                                                context.startActivity(
+                                                    Intent(context, MainActivity::class.java)
+                                                        .addFlags(
+                                                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                                                Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                                                        )
+                                                        .putExtra(MainActivity.EXTRA_CATALOG_SEARCH, narrator),
+                                                )
+                                            },
+                                    )
+                                }
+                            }
                             if (!b.cycleName.isNullOrBlank()) {
                                 Text(
                                     text = buildString {

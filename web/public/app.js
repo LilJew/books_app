@@ -59,6 +59,75 @@ function getCoverUrl(book) {
   return book.cover_url || null;
 }
 
+/** Предпросмотр обложки: URL или локальный файл */
+function bindCoverPreview({ urlInput, fileInput, wrap, img }) {
+  if (!wrap || !img) {
+    return { sync() {}, hide() {}, setFromBook() {} };
+  }
+  let objectUrl = null;
+  function revoke() {
+    if (objectUrl) {
+      URL.revokeObjectURL(objectUrl);
+      objectUrl = null;
+    }
+  }
+  function hide() {
+    wrap.hidden = true;
+    img.removeAttribute('src');
+    revoke();
+  }
+  function showSrc(src) {
+    img.onerror = () => hide();
+    img.onload = () => { wrap.hidden = false; };
+    img.src = src;
+  }
+  function sync() {
+    if (fileInput?.files?.length) {
+      revoke();
+      objectUrl = URL.createObjectURL(fileInput.files[0]);
+      showSrc(objectUrl);
+      return;
+    }
+    revoke();
+    const v = (urlInput?.value || '').trim();
+    if (v && /^https?:\/\//i.test(v)) showSrc(v);
+    else hide();
+  }
+  urlInput?.addEventListener('input', () => {
+    if (!fileInput?.files?.length) sync();
+  });
+  fileInput?.addEventListener('change', sync);
+  return {
+    sync,
+    hide,
+    /** Только для формы редактирования: обложка с сервера */
+    setFromBook(book) {
+      revoke();
+      if (fileInput) fileInput.value = '';
+      const u = getCoverUrl(book);
+      if (u) showSrc(u);
+      else sync();
+    },
+  };
+}
+
+let addCoverPreview;
+let batchCoverPreview;
+let editCoverPreview;
+
+addCoverPreview = bindCoverPreview({
+  urlInput: formBook?.querySelector('[name="cover_url"]'),
+  fileInput: formBook?.querySelector('[name="cover_file"]'),
+  wrap: $('#add-cover-preview-wrap'),
+  img: $('#add-cover-preview'),
+});
+editCoverPreview = bindCoverPreview({
+  urlInput: formEdit?.querySelector('[name="cover_url"]'),
+  fileInput: formEdit?.querySelector('input[name="cover_file"]'),
+  wrap: $('#edit-cover-preview-wrap'),
+  img: $('#edit-cover-preview'),
+});
+
 function renderBook(book) {
   const li = document.createElement('li');
   li.className = 'book-card';
@@ -497,6 +566,7 @@ function openEdit(id) {
       }
       const textInput = formEdit.querySelector('input[name="text_files"]');
       if (textInput) textInput.value = '';
+      editCoverPreview?.setFromBook(book);
       showPage('edit');
     })
     .catch(() => toast('Книга не найдена'));
@@ -552,6 +622,7 @@ formBook.addEventListener('submit', async (e) => {
     }
     toast('Книга добавлена');
     formBook.reset();
+    addCoverPreview?.hide();
     showPage('list');
     await loadBooks();
   } catch (err) {
@@ -669,10 +740,12 @@ btnDelete.addEventListener('click', async () => {
 
 $$('.nav-link').forEach(link => {
   link.addEventListener('click', (e) => {
+    const page = link.dataset.page;
+    if (!page) return;
     e.preventDefault();
-    showPage(link.dataset.page);
-    if (link.dataset.page === 'list') loadBooks().catch(() => {});
-    if (link.dataset.page === 'duplicates') loadDuplicates().catch(() => {});
+    showPage(page);
+    if (page === 'list') loadBooks().catch(() => {});
+    if (page === 'duplicates') loadDuplicates().catch(() => {});
   });
 });
 
@@ -739,6 +812,12 @@ const batchCycleOrder = $('#batch-cycle-order');
 const batchDescription = $('#batch-description');
 const batchCoverUrl = $('#batch-cover-url');
 const batchCoverFile = $('#batch-cover-file');
+batchCoverPreview = bindCoverPreview({
+  urlInput: batchCoverUrl,
+  fileInput: batchCoverFile,
+  wrap: $('#batch-cover-preview-wrap'),
+  img: $('#batch-cover-preview'),
+});
 const batchTextFiles = $('#batch-text-files');
 const batchProgress = $('#batch-progress');
 const batchProgressText = $('#batch-progress-text');
@@ -855,6 +934,7 @@ $('#btn-batch-start')?.addEventListener('click', async () => {
     if (batchDescription) batchDescription.value = '';
     if (batchCoverUrl) batchCoverUrl.value = '';
     if (batchCoverFile) batchCoverFile.value = '';
+    batchCoverPreview?.hide();
     if (batchTextFiles) batchTextFiles.value = '';
     batchFiles.value = '';
     toast(`Книга «${title}»: загружено ${fileList.length} файл(ов)`);
@@ -891,6 +971,7 @@ $('#btn-remove-cover')?.addEventListener('click', () => {
   $('#btn-remove-cover').style.display = 'none';
   const coverInput = formEdit.querySelector('input[name="cover_file"]');
   if (coverInput) coverInput.value = '';
+  editCoverPreview?.sync();
 });
 
 // Player controls
